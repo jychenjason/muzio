@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=vl
+GenericName=SystemVerilog debugger
+Comment=SystemVerilog design hierarchy, tracing and waveforms
+Exec=vl
+Icon=vl
+Terminal=false
+Categories=Development;Electronics;

@@ -33,6 +33,14 @@ cmake --build build/indexer -j
 cd app/src-tauri && cargo build --release      # → target/release/vl
 ```
 
+**Packages.** `scripts/package.sh` builds both for release and writes to `dist/`:
+
+- `vl_<version>_amd64.deb`: `vl` and `vl-index` in `/usr/bin`, a desktop entry and an icon;
+  its dependencies (WebKitGTK, SQLite…) are worked out by `dpkg-shlibdeps`. Install with
+  `sudo apt install ./dist/vl_0.1.0_amd64.deb`.
+- `vl-<version>-linux-x86_64.tar.gz`: the two programs, to run from any directory (the target
+  machine needs the WebKitGTK 4.1 and SQLite runtime libraries).
+
 The app looks for the indexer in this order: `$VL_INDEX`, `vl-index` next to the `vl`
 executable, then `build/indexer/vl-index` of the source tree it was built from.
 
@@ -156,4 +164,3 @@ golden/ibex/fetch.sh && golden/ibex/sim.sh    # optional: the ibex tests skip wi
 
 - Waveform expressions, analog waveforms, and Active Driver (which driver produced the value at
   the Cursor) are left for a later version.
-- No installer: run `target/release/vl` from the build.
