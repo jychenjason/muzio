@@ -2,21 +2,29 @@
 // Builds the Design Database of a golden design once per test binary.
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 pub fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap()
 }
 
 pub fn golden_db(design: &str) -> PathBuf {
-    static BUILT: OnceLock<PathBuf> = OnceLock::new();
-    BUILT
-        .get_or_init(|| {
+    golden_db_top(design, "tb_top")
+}
+
+/// Indexes `golden/<design>` once per test binary.
+pub fn golden_db_top(design: &str, top: &str) -> PathBuf {
+    static BUILT: OnceLock<Mutex<HashMap<String, PathBuf>>> = OnceLock::new();
+    let mut built = BUILT.get_or_init(Default::default).lock().unwrap();
+    built
+        .entry(design.to_string())
+        .or_insert_with(|| {
             let dir = repo().join("golden").join(design);
             let out = std::env::temp_dir().join(format!("vl-golden-{design}-{}.db", std::process::id()));
             let st = Command::new(repo().join("build/indexer/vl-index"))
                 .current_dir(&dir)
-                .args(["-f", "run.f", "--top", "tb_top", "-o"])
+                .args(["-f", "run.f", "--top", top, "-o"])
                 .arg(&out)
                 .status()
                 .expect("build/indexer/vl-index missing: run cmake --build build/indexer");

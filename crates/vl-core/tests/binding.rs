@@ -83,3 +83,12 @@ fn golden_fst_binds_every_dumped_signal() {
         assert_eq!(bound(&b, &db, "tb_top.u_dut.chain"), None);
     }
 }
+
+#[test]
+fn struct_dumped_per_field_binds_each_field() {
+    let db = db();
+    // Simulators that split structs (Verilator --trace-structs, VCS, Xcelium) dump fields as vars.
+    let b = Binding::build(&db, ["tb_top.u_bus.pkt.tag", "tb_top.u_bus.pkt.data"], &[]);
+    assert_eq!(bound(&b, &db, "tb_top.u_bus.pkt.data").as_deref(), Some("tb_top.u_bus.pkt.data"));
+    assert_eq!(bound(&b, &db, "tb_top.u_bus.pkt"), None);
+}

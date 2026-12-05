@@ -10,7 +10,8 @@ fn session() -> Session {
 fn hierarchy_starts_at_virtual_top() {
     let s = session();
     let top = s.children(s.db.virtual_top().id).unwrap();
-    assert_eq!(top.scopes.iter().map(|n| n.path.as_str()).collect::<Vec<_>>(), ["tb_top"]);
+    let roots: Vec<_> = top.scopes.iter().map(|n| (n.path.as_str(), n.kind.as_str())).collect();
+    assert_eq!(roots, [("tb_top", "module"), ("vl_pkg", "package")]);
     let tb = s.children(top.scopes[0].id).unwrap();
     let names: Vec<_> = tb.scopes.iter().map(|n| (n.name.as_str(), n.kind.as_str())).collect();
     assert_eq!(names, [("u_bus", "interface"), ("u_dut", "module")]);
@@ -74,4 +75,23 @@ fn generate_array_entries_are_named_by_index() {
     let dut = s.db.scope_by_path("tb_top.u_dut").unwrap().id;
     let names: Vec<_> = s.children(dut).unwrap().scopes.into_iter().map(|n| n.name).collect();
     assert_eq!(names, ["in_bus", "g_stage[0]", "g_stage[1]"]);
+}
+
+#[test]
+fn struct_fields_are_child_signals() {
+    let s = session();
+    let pkt = s.db.signal_by_path("tb_top.u_bus.pkt").unwrap();
+    let fields: Vec<_> = pkt.elements.iter().map(|id| s.db.signal(*id).unwrap().path.as_str()).collect();
+    assert_eq!(fields, ["tb_top.u_bus.pkt.tag", "tb_top.u_bus.pkt.data"]);
+    assert_eq!(s.db.signal_by_path("tb_top.u_bus.pkt.data").unwrap().width, 8);
+}
+
+#[test]
+fn packages_are_scopes_under_the_virtual_top() {
+    let s = session();
+    let pkg = s.db.scope_by_path("vl_pkg").unwrap();
+    assert_eq!(pkg.kind, "package");
+    assert_eq!(pkg.parent, Some(s.db.virtual_top().id));
+    // The design Tops come first.
+    assert_eq!(s.db.scope(s.db.virtual_top().children[0]).unwrap().path, "tb_top");
 }

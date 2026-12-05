@@ -103,6 +103,14 @@ std::string fnv1a(const std::string& data) {
     return buf;
 }
 
+// Hierarchical path as simulators dump it: package members use `.` (slang writes `pkg::x`).
+std::string hierPath(const Symbol& sym) {
+    auto p = sym.getHierarchicalPath();
+    for (size_t i; (i = p.find("::")) != std::string::npos;)
+        p.replace(i, 2, ".");
+    return p;
+}
+
 // slang marks where the declared name goes with `$` (`logic[7:0]$[0:2]`); show it as a space.
 std::string typeName(const Type& t) {
     auto s = t.toString();
@@ -143,6 +151,13 @@ public:
                                   std::string("virtual_top")});
         for (auto inst : root.topInstances)
             visitInstance(*inst, vtop);
+        // Packages after the Tops: simulators dump their parameters and variables too.
+        for (auto pkg : root.getCompilation().getPackages()) {
+            if (pkg->name == "std" || !pkg->location.valid())
+                continue;
+            int64_t id = addScope(vtop, *pkg, "package", nullptr);
+            visitMembers(*pkg, id, nullptr);
+        }
     }
 
     struct Loc {
@@ -192,7 +207,7 @@ private:
                      const DefinitionSymbol* def, Db::Val target = std::nullopt) {
         auto l = loc(sym.location);
         Loc d = def ? loc(def->location) : Loc{};
-        auto path = sym.getHierarchicalPath();
+        auto path = hierPath(sym);
         // Entries of a generate-for array have no name of their own; use `name[index]` from the path.
         std::string name = sym.name.empty() ? lastSegment(path) : std::string(sym.name);
         return db.insert(
@@ -243,7 +258,7 @@ private:
                     auto& ip = m.as<InterfacePortSymbol>();
                     auto conn = ip.getConnection().first;
                     addScope(scopeId, ip, "interface_port", ip.interfaceDef,
-                             conn ? Db::Val(conn->getHierarchicalPath()) : std::nullopt);
+                             conn ? Db::Val(hierPath(*conn)) : std::nullopt);
                     break;
                 }
                 case SymbolKind::Net:
@@ -273,22 +288,47 @@ private:
     void addSignal(int64_t scopeId, const ValueSymbol& v, const char* kind, const char* dir) {
         auto& type = v.getType();
         auto l = loc(v.location);
-        auto path = v.getHierarchicalPath();
+        auto path = hierPath(v);
         int64_t sid = insertSignal(scopeId, std::nullopt, std::string(v.name), path, kind, dir,
                                    type, l);
         valueSignals.emplace_back(&v, sid);
 
-        // Expand fixed-size unpacked arrays into element rows, as simulators dump them that way.
+        size_t budget = kMaxArrayElements;
+        expand(scopeId, sid, std::string(v.name), path, kind, dir, type, l, budget);
+    }
+
+    // Child rows for what simulators dump piecewise: unpacked array elements (every dimension),
+    // struct fields, and elements of multi-dimensional packed arrays. `budget` caps the rows.
+    void expand(int64_t scopeId, int64_t parent, const std::string& name, const std::string& path,
+                const char* kind, const char* dir, const Type& type, const Loc& l, size_t& budget) {
         auto& ct = type.getCanonicalType();
+        auto child = [&](const std::string& suffix, const Type& t) {
+            if (budget == 0)
+                return;
+            budget--;
+            int64_t id = insertSignal(scopeId, parent, name + suffix, path + suffix, kind, dir, t, l);
+            expand(scopeId, id, name + suffix, path + suffix, kind, dir, t, l, budget);
+        };
+        auto elements = [&](ConstantRange r, const Type& el) {
+            if (r.width() > budget)
+                return;
+            for (int32_t i = r.lower(); i <= r.upper(); i++)
+                child("[" + std::to_string(i) + "]", el);
+        };
         if (ct.kind == SymbolKind::FixedSizeUnpackedArrayType) {
             auto& arr = ct.as<FixedSizeUnpackedArrayType>();
-            if (arr.range.width() <= kMaxArrayElements) {
-                for (int32_t i = arr.range.lower(); i <= arr.range.upper(); i++) {
-                    auto suffix = "[" + std::to_string(i) + "]";
-                    insertSignal(scopeId, sid, std::string(v.name) + suffix, path + suffix, kind,
-                                 dir, arr.elementType, l);
-                }
-            }
+            elements(arr.range, arr.elementType);
+        }
+        else if (ct.kind == SymbolKind::PackedArrayType) {
+            // Only arrays of composites (vectors, structs) are dumped per element; a plain
+            // vector `logic [7:0]` is one variable.
+            auto& arr = ct.as<PackedArrayType>();
+            if (!arr.elementType.getCanonicalType().isScalar())
+                elements(arr.range, arr.elementType);
+        }
+        else if (ct.kind == SymbolKind::PackedStructType || ct.kind == SymbolKind::UnpackedStructType) {
+            for (auto& field : ct.as<Scope>().membersOfType<FieldSymbol>())
+                child("." + std::string(field.name), field.getType());
         }
     }
 
@@ -419,7 +459,7 @@ private:
         auto sym = resolveValue(&base->as<ValueExpressionBase>().symbol);
         if (!sym)
             return std::nullopt;
-        auto path = sym->getHierarchicalPath();
+        auto path = hierPath(*sym);
         if (!suffix.empty())
             if (auto it = idx.signalIds.find(path + suffix); it != idx.signalIds.end())
                 return it->second;
@@ -490,7 +530,7 @@ private:
             auto expr = conn->getExpression();
             if (!expr || !port.internalSymbol)
                 continue;
-            auto innerIt = idx.signalIds.find(port.internalSymbol->getHierarchicalPath());
+            auto innerIt = idx.signalIds.find(hierPath(*port.internalSymbol));
             if (innerIt == idx.signalIds.end())
                 continue;
             auto range = expr->sourceRange;
@@ -535,7 +575,7 @@ private:
         void handle(const NetSymbol& n) { initializer(n, "assign"); }
         void initializer(const ValueSymbol& v, const char* kind) {
             if (auto init = v.getInitializer()) {
-                if (auto it = t.idx.signalIds.find(v.getHierarchicalPath()); it != t.idx.signalIds.end())
+                if (auto it = t.idx.signalIds.find(hierPath(v)); it != t.idx.signalIds.end())
                     t.site(it->second, "drive", kind, v.location);
                 auto saved = std::exchange(ctx, kind);
                 init->visit(*this);
