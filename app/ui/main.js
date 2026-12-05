@@ -306,7 +306,8 @@ function onJobDone(event, handle) {
   window.__TAURI__.event.listen(event, (e) => {
     if (handle(e.payload)) return;
     earlyDone.set(`${e.payload.id}:${e.payload.key ?? ""}`, e.payload);
-    if (earlyDone.size > 64) earlyDone.delete(earlyDone.keys().next().value);
+    // One event per row of a batch: keep enough for the largest batch (oldest go first).
+    if (earlyDone.size > 20000) earlyDone.delete(earlyDone.keys().next().value);
   });
 }
 function takeEarly(id, key = "") {
@@ -335,11 +336,18 @@ function applyTrack(t, d) {
   if (d.fields) t.fields = d.fields;
   t.loading = null;
 }
+let renderQueued = false;
+function renderSoon() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => { renderQueued = false; renderWaveRows(); });
+}
 function trackDone(d) {
   const t = st.tracks.find((x) => x.key === d.key);
   if (!t || !t.loading || t.loading.id !== d.id) return false;
   if (d.cancelled) t.loading = null; else applyTrack(t, d.data);
-  renderWaveRows();
+  // A batch ends with one event per row: render once for all of them.
+  renderSoon();
   return true;
 }
 onJobDone("track-done", trackDone);
@@ -380,11 +388,19 @@ function viewReq() {
   return { t0: Math.max(0, Math.floor(st.view.t0)), t1: Math.ceil(st.view.t1), px };
 }
 
+// One refetch at a time; requests meanwhile are merged into one more, for the latest view.
+let refetching = null, refetchAgain = false;
 async function refetchTracks() {
-  const view = viewReq();
-  await fetchTracks(st.tracks, view);
-  await refreshValues();
-  renderWaveRows();
+  if (refetching) { refetchAgain = true; return refetching; }
+  refetching = (async () => {
+    do {
+      refetchAgain = false;
+      await fetchTracks(st.tracks, viewReq());
+    } while (refetchAgain);
+    await refreshValues();
+    renderWaveRows();
+  })();
+  try { await refetching; } finally { refetching = null; }
 }
 
 /// Values at the Cursor for the value column (the Cursor may lie outside the drawn window).
@@ -460,18 +476,24 @@ function canvasSetup(canvas, h) {
   const dpr = window.devicePixelRatio || 1;
   // Both canvases span the waveform column, whose width the wrapper defines.
   const w = $("wave-canvas-wrap").clientWidth;
-  canvas.width = w * dpr; canvas.height = h * dpr;
-  canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
   const ctx = canvas.getContext("2d");
+  // A new size allocates a new bitmap: only when the size changes.
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+    canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
+    canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
+  } else {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   return { ctx, w };
 }
 const xOf = (t, w) => ((t - st.view.t0) / (st.view.t1 - st.view.t0)) * w;
 const tOf = (x, w) => st.view.t0 + (x / w) * (st.view.t1 - st.view.t0);
 
-function drawLoading(ctx, rows, w, color) {
+function drawLoading(ctx, rows, w, color, firstRow, lastRow) {
   rows.forEach((r, i) => {
-    if (r.field || !r.t.loading) return;
+    if (r.field || !r.t.loading || i < firstRow || i > lastRow) return;
     const label = `loading ${Math.round((r.t.loading.progress || 0) * 100)}%`;
     const tw = ctx.measureText(label).width;
     const x = r.changes.length ? w - tw - 10 : 10;
@@ -482,15 +504,48 @@ function drawLoading(ctx, rows, w, color) {
   });
 }
 
+let drawQueued = false;
+$("wave-body").addEventListener("scroll", () => {
+  if (drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(() => { drawQueued = false; drawWaves(); });
+});
+
+// Draw time of the waveform, shown with Ctrl+Shift+F: the last frames' mean and worst.
+let perf = null;
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "f") { perf = perf ? null : []; $("perf").hidden = !perf; }
+});
 function drawWaves() {
+  const t = performance.now();
+  drawWavesNow();
+  if (!perf) return;
+  perf.push(performance.now() - t);
+  if (perf.length > 60) perf.shift();
+  const mean = perf.reduce((a, b) => a + b, 0) / perf.length;
+  $("perf").textContent = `draw ${mean.toFixed(1)} ms (worst ${Math.max(...perf).toFixed(1)}) over ${perf.length} frames, ${visibleRows().length} rows`;
+}
+function drawWavesNow() {
   const rows = visibleRows();
   const canvas = $("wave-canvas");
-  const { ctx, w } = canvasSetup(canvas, Math.max(rows.length * ROW_H, 40));
+  // The canvas covers the visible part of the rows (it stays in view as they scroll); the rows
+  // are drawn at their place in the whole list.
+  const body = $("wave-body");
+  const fullH = Math.max(rows.length * ROW_H, 40);
+  $("wave-canvas-wrap").style.height = `${fullH}px`;
+  const top = Math.min(body.scrollTop, Math.max(0, fullH - body.clientHeight));
+  const viewH = Math.max(40, Math.min(fullH, body.clientHeight));
+  const { ctx, w } = canvasSetup(canvas, viewH);
+  ctx.translate(0, -top);
   const css = getComputedStyle(document.documentElement);
-  const color = (n) => css.getPropertyValue(n).trim();
+  const colors = {};
+  const color = (n) => (colors[n] ??= css.getPropertyValue(n).trim());
   ctx.font = "11px 'DejaVu Sans Mono', monospace";
   ctx.textBaseline = "middle";
+  // Only the rows scrolled into view are drawn.
+  const firstRow = Math.floor(top / ROW_H) - 1, lastRow = Math.ceil((top + viewH) / ROW_H) + 1;
   rows.forEach((r, i) => {
+    if (i < firstRow || i > lastRow) return;
     const y0 = i * ROW_H + 3, y1 = (i + 1) * ROW_H - 3, ym = (y0 + y1) / 2;
     if (st.selectedRows.has(r.ti) && !r.field) { ctx.fillStyle = color("--sel"); ctx.fillRect(0, i * ROW_H, w, ROW_H); }
     const ch = r.changes;
@@ -529,17 +584,16 @@ function drawWaves() {
       }
     }
   });
-  drawLoading(ctx, rows, w, color);
-  const h = canvas.height;
-  for (const m of st.markers) { ctx.strokeStyle = color("--marker"); ctx.setLineDash([4, 3]); vline(ctx, xOf(m, w), h); }
+  drawLoading(ctx, rows, w, color, firstRow, lastRow);
+  for (const m of st.markers) { ctx.strokeStyle = color("--marker"); ctx.setLineDash([4, 3]); vline(ctx, xOf(m, w), viewH, top); }
   ctx.setLineDash([]);
   ctx.strokeStyle = color("--cursor");
-  vline(ctx, xOf(st.cursor, w), h);
+  vline(ctx, xOf(st.cursor, w), viewH, top);
   drawRuler();
   const delta = st.markers.length ? `   Δ(marker) ${fmtTime(Math.abs(st.cursor - st.markers[st.markers.length - 1]))}` : "";
   $("cursor-info").textContent = `Cursor ${fmtTime(st.cursor)}${delta}   view ${fmtTime(st.view.t0)}–${fmtTime(st.view.t1)}`;
 }
-function vline(ctx, x, h) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); ctx.stroke(); }
+function vline(ctx, x, h, y = 0) { ctx.beginPath(); ctx.moveTo(x + 0.5, y); ctx.lineTo(x + 0.5, y + h); ctx.stroke(); }
 
 function drawRuler() {
   const { ctx, w } = canvasSetup($("ruler"), 22);
@@ -589,7 +643,7 @@ $("wave-canvas").addEventListener("mousedown", (e) => {
   const t = tOf(e.offsetX, w);
   if (e.shiftKey) { st.markers.push(Math.round(t)); drawWaves(); return; }
   setCursor(t);
-  const row = Math.floor(e.offsetY / ROW_H);
+  const row = Math.floor((e.offsetY + $("wave-body").scrollTop) / ROW_H);
   const r = visibleRows()[row];
   if (r && !r.field) { st.selectedRows = new Set([r.ti]); selectSignal(r.t.row.id, "wave"); }
 });

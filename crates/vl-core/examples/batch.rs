@@ -17,7 +17,14 @@ fn main() {
         .map(|g| g.id)
         .take(n)
         .collect();
-    let view = View { t0: 0, t1: s.end_time(), px: 1600 };
+    // VIEW=t0,t1 for a part of the file.
+    let view = match std::env::var("VIEW") {
+        Ok(v) => {
+            let (a, b) = v.split_once(',').unwrap();
+            View { t0: a.parse().unwrap(), t1: b.parse().unwrap(), px: 1000 }
+        }
+        Err(_) => View { t0: 0, t1: s.end_time(), px: 1600 },
+    };
     let rows: Vec<_> = ids.iter().map(|id| (*id, false)).collect();
 
     let t = Instant::now();

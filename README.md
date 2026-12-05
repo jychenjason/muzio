@@ -90,6 +90,7 @@ re-index).
 | cancel a long search | Esc or **Cancel** |
 | remove rows | select (Ctrl-click for more), Delete |
 | struct fields | click the row's ▸ |
+| draw time readout | Ctrl+Shift+F |
 
 Reading a large file happens in the background: a row being read shows `loading NN%` and the
 rest of the app keeps working.

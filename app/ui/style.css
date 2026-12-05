@@ -56,7 +56,7 @@ main { display: grid; grid-template-columns: 340px 1fr; min-height: 0; }
 #wave-names .row.nodata { color: var(--dim); font-style: italic; }
 #wave-names .row.field { padding-left: 26px; color: #b9c0cc; }
 #wave-values .row { color: var(--ann); }
-#wave-canvas-wrap { position: relative; overflow: hidden; min-width: 0; }
+#wave-canvas-wrap { position: relative; overflow: clip; min-width: 0; }
 #signals, #tree { user-select: none; }
 footer span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #wave-canvas { display: block; width: 100%; }
@@ -99,3 +99,5 @@ dialog input { display: block; width: 100%; margin-top: 2px; }
 .hit.vif .pth { font-style: italic; }
 #searching { color: var(--dim); display: inline-flex; align-items: center; gap: 6px; }
 #search-progress { width: 90px; height: 8px; }
+#perf { position: fixed; right: 8px; bottom: 4px; background: #000c; color: #8f8; padding: 2px 6px; font-size: 11px; z-index: 50; }
+#wave-canvas { position: sticky; top: 0; display: block; }
