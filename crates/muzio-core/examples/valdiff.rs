@@ -2,11 +2,11 @@
 //! `valdiff <db> <a> <b>`.
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let db = giro_core::DesignDb::open(&a[1]).unwrap();
-    let mut wa = giro_core::Waveform::open(&a[2]).unwrap();
-    let mut wb = giro_core::Waveform::open(&a[3]).unwrap();
-    let ba = giro_core::Binding::build(&db, wa.var_paths(), &[]);
-    let bb = giro_core::Binding::build(&db, wb.var_paths(), &[]);
+    let db = muzio_core::DesignDb::open(&a[1]).unwrap();
+    let mut wa = muzio_core::Waveform::open(&a[2]).unwrap();
+    let mut wb = muzio_core::Waveform::open(&a[3]).unwrap();
+    let ba = muzio_core::Binding::build(&db, wa.var_paths(), &[]);
+    let bb = muzio_core::Binding::build(&db, wb.var_paths(), &[]);
     let pairs: Vec<(String, String, String)> = db
         .signals()
         .filter_map(|g| Some((g.path.clone(), ba.wave_path(g.id)?.to_string(), bb.wave_path(g.id)?.to_string())))

@@ -1,6 +1,6 @@
-# giro — a SystemVerilog RTL and waveform debugger
+# muzio — a SystemVerilog RTL and waveform debugger
 
-`giro` opens a SystemVerilog design and the waveform its simulation wrote, and links the two:
+`muzio` opens a SystemVerilog design and the waveform its simulation wrote, and links the two:
 
 - the design hierarchy with a **Virtual Top** above all Tops and packages
 - source code with the current value of each signal printed next to it
@@ -30,37 +30,37 @@ cmake -S indexer -B build/indexer -DCMAKE_BUILD_TYPE=Release
 cmake --build build/indexer -j
 
 # 2. The app
-cd app/src-tauri && cargo build --release      # → target/release/giro
+cd app/src-tauri && cargo build --release      # → target/release/muzio
 ```
 
 **Packages.** `scripts/package.sh` builds both for release and writes to `dist/`:
 
-- `giro-<version>-linux-x86_64.tar.gz`: install for yourself, **without root**:
+- `muzio-<version>-linux-x86_64.tar.gz`: install for yourself, **without root**:
 
   ```sh
-  tar xzf giro-0.3.0-linux-x86_64.tar.gz && cd giro-0.3.0-linux-x86_64
+  tar xzf muzio-0.3.0-linux-x86_64.tar.gz && cd muzio-0.3.0-linux-x86_64
   ./install.sh                  # asks for the directory (Enter: ~/.local), shows where files go, asks to confirm
-  ./install.sh ~/tools/giro       # the directory given; still confirms
+  ./install.sh ~/tools/muzio       # the directory given; still confirms
   ./install.sh -y [DIR]         # no questions (scripts): DIR, else ~/.local
   ./install.sh --uninstall [DIR]
   ```
 
-  Files go to `DIR/bin` (`giro`, `giro-index`) and `DIR/share` (desktop entry, icon, README). It
+  Files go to `DIR/bin` (`muzio`, `muzio-index`) and `DIR/share` (desktop entry, icon, README). It
   says so if `DIR/bin` is not in `PATH`, if the desktop menu will not see the entry, or if a
   system library is missing (WebKitGTK 4.1 and SQLite must be installed on the machine; on
   Ubuntu desktops they usually are).
-- `giro_<version>_amd64.deb`: for the whole machine, with root:
-  `sudo apt install ./dist/giro_0.3.0_amd64.deb`.
+- `muzio_<version>_amd64.deb`: for the whole machine, with root:
+  `sudo apt install ./dist/muzio_0.3.0_amd64.deb`.
 
-The app looks for the indexer in this order: `$GIRO_INDEX`, `giro-index` next to the `giro`
-executable, then `build/indexer/giro-index` of the source tree it was built from.
+The app looks for the indexer in this order: `$MUZIO_INDEX`, `muzio-index` next to the `muzio`
+executable, then `build/indexer/muzio-index` of the source tree it was built from.
 
 ## Run
 
 From the directory your filelist's paths are relative to:
 
 ```sh
-giro -f run.f -top tb_top -wave sim.fst
+muzio -f run.f -top tb_top -wave sim.fst
 ```
 
 | Option | |
@@ -69,15 +69,15 @@ giro -f run.f -top tb_top -wave sim.fst
 | `-top <module>` | the Top to elaborate (also `--top`) |
 | `-wave <file>` | VCD or FST (also `--wave`, `-ssf`) |
 | `-vtop <map>` | Scope Binding Rules, one `wave_scope design_scope` per line (`#` comments) |
-| `-session <x.giro>` | reopen a saved Session (design, waveform, rows, cursor, view) |
+| `-session <x.muzio>` | reopen a saved Session (design, waveform, rows, cursor, view) |
 | `--version` | print the version (also in the window title and **Settings…**) |
 
 With no options, **Open…** asks for the same things. The first open of a design runs the
-indexer and caches its Design Database in `~/.cache/giro/`; later opens of the same filelist and
+indexer and caches its Design Database in `~/.cache/muzio/`; later opens of the same filelist and
 Top reuse it until a source file changes (the app then marks the design **Stale** and offers to
 re-index).
 
-`GIRO_EDITOR` sets the command for **Open in editor**, with `{file}` and `{line}`
+`MUZIO_EDITOR` sets the command for **Open in editor**, with `{file}` and `{line}`
 (default `code -g {file}:{line}`).
 
 ## Use
@@ -122,7 +122,7 @@ re-index).
 Reading a large file happens in the background: a row being read shows `loading NN%` and the
 rest of the app keeps working.
 
-**Waveform File changes.** When the simulation rewrites the file, `giro` reloads it once the file
+**Waveform File changes.** When the simulation rewrites the file, `muzio` reloads it once the file
 stops changing (checked every 2 s). A view that showed the whole file grows with it. A file
 that cannot be read yet (an FST still being written) keeps the old data on screen.
 
@@ -140,11 +140,12 @@ the trace list 70 px (the source above it 100 px). **Values** in the toolbar tur
 printed in the source on and off. **Settings…** sets the font and size of the hierarchy, the
 Signals list and the source, and shows the version.
 
-These settings are kept per working directory, in its `giro.rc`, written when you change one
-and read when a design from that directory is opened:
+These settings are kept per working directory, in its `muzio.rc`, written when you change one
+and read when a design from that directory is opened. (muzio was called giro before: a
+directory with only a `giro.rc` is read from it, and the first change writes `muzio.rc`.)
 
 ```ini
-# one `key = value` per line; giro keeps your comments and any keys it does not know
+# one `key = value` per line; muzio keeps your comments and any keys it does not know
 layout.left_width = 400          # px; also layout.hierarchy_height, layout.wave_height,
                                  # layout.trace_height, layout.wave_names_width, layout.wave_values_width
 font.source = Ubuntu Mono        # also font.hierarchy, font.signals
@@ -157,7 +158,7 @@ wave.snap = on                   # off (default) | on: Snap to changes
 A key left out means the default; removing every key removes the file.
 
 **Sessions.** **Save session…** writes the open design, waveform, rules, rows, Cursor, Markers
-and view to a `.giro` file; reopen it with `giro -session x.giro`.
+and view to a `.muzio` file; reopen it with `muzio -session x.muzio`.
 
 ## Performance
 
@@ -182,18 +183,19 @@ within the pixel. A 425 MB VCD of the same design opens in 0.3 s; VCD signals ar
 
 | | |
 |---|---|
-| `indexer/` | `giro-index`: elaborates the design with [slang](https://github.com/MikePopoloski/slang) and writes the Design Database (SQLite) |
-| `crates/giro-core/` | Design Database access, Binding, tracing, Waveform File reading, the Session |
+| `indexer/` | `muzio-index`: elaborates the design with [slang](https://github.com/MikePopoloski/slang) and writes the Design Database (SQLite) |
+| `crates/muzio-core/` | Design Database access, Binding, tracing, Waveform File reading, the Session |
 | `app/src-tauri/` | the desktop app (Tauri): commands and background jobs |
 | `app/ui/` | the user interface (HTML, canvas, no framework) |
 | `third_party/fst-reader/` | fst-reader 0.17.1 with one fix: a read from a time inside the file also gets the values in effect at that time |
 | `golden/` | designs and simulations the tests run on |
+| `packaging/` | install script, desktop entry, and `icon-source.jpeg`, the artwork `app/src-tauri/icons/*.png` are cut from |
 | `docs/adr/` | why things are the way they are |
 
 ## Test
 
 ```sh
-cargo test --release -p giro-core
+cargo test --release -p muzio-core
 ```
 
 The tests need the indexer built (step 1 above) and the golden waveforms simulated, which uses
@@ -215,7 +217,7 @@ scripts/ui-test.sh app/ui-tests/basic.test.js
 ```
 
 They need a display (`$DISPLAY`, or `xvfb-run` when installed); the window shows while they
-run. A test file names its design in its header; `GIRO_UI_TEST=<file>` makes `giro` run it after
+run. A test file names its design in its header; `MUZIO_UI_TEST=<file>` makes `muzio` run it after
 opening and exit with its result.
 
 ## Not done

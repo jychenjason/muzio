@@ -1,6 +1,6 @@
 mod common;
-use giro_core::value::{format, struct_fields, Radix};
-use giro_core::{DesignDb, Waveform};
+use muzio_core::value::{format, struct_fields, Radix};
+use muzio_core::{DesignDb, Waveform};
 
 #[test]
 fn enum_signal_shows_state_names_over_time() {
@@ -25,7 +25,7 @@ fn struct_signal_splits_into_fields() {
     let bits = wave.value_at("tb_top.u_bus.pkt", wave.end_time()).unwrap();
     let fields: Vec<(&str, String)> = struct_fields(&bits, &db, pkt.type_id.unwrap())
         .into_iter()
-        .map(|(n, b, _)| (n, giro_core::value::format_radix(&b, Radix::Dec)))
+        .map(|(n, b, _)| (n, muzio_core::value::format_radix(&b, Radix::Dec)))
         .collect();
     assert_eq!(fields, [("tag", "7".to_string()), ("data", "115".to_string())]);
 }

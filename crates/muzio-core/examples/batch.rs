@@ -1,10 +1,10 @@
 //! Full-view Tracks of many signals: one batch job against one job per signal, all running at
 //! once (as the app did): `batch <db> <wave> <scope> [n]`.
 use std::time::Instant;
-use giro_core::search::Control;
-use giro_core::session::{Fetch, View};
-use giro_core::value::Radix;
-use giro_core::Session;
+use muzio_core::search::Control;
+use muzio_core::session::{Fetch, View};
+use muzio_core::value::Radix;
+use muzio_core::Session;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();

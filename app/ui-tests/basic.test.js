@@ -121,15 +121,15 @@ test("the Open dialog starts from the open design and offers the Filelist's Tops
   q("#open-dialog").close("cancel");
 });
 
-// ---------- settings (giro.rc in golden/basic; removed at the end) ----------
+// ---------- settings (muzio.rc in golden/basic; removed at the end) ----------
 const rc = () => window.__TAURI__.core.invoke("load_rc", { dir: st.lastReq.cwd }).then((r) => r.values);
 
 test("the version is shown in Settings", async () => {
   const v = await window.__TAURI__.core.invoke("app_version");
   assert(/^\d+\.\d+\.\d+$/.test(v), `version ${v}`);
   click(q("#btn-settings"));
-  await until(() => q("#settings-dialog[open]") && q("#about").textContent === `giro ${v}`, "Settings with the version");
-  assert(q("#rc-path").textContent.endsWith("/golden/basic/giro.rc"), q("#rc-path").textContent);
+  await until(() => q("#settings-dialog[open]") && q("#about").textContent === `muzio ${v}`, "Settings with the version");
+  assert(q("#rc-path").textContent.endsWith("/golden/basic/muzio.rc"), q("#rc-path").textContent);
   q("#settings-dialog").close("cancel");
 });
 
@@ -137,7 +137,7 @@ test("Values off removes the source values and is saved", async () => {
   await until(() => qa("#source .ann").length, "values in the source");
   click(q("#opt-annotate"));
   await until(() => !qa("#source .ann").length, "no values in the source");
-  await until(async () => (await rc())["source.values"] === "off", "source.values = off in giro.rc");
+  await until(async () => (await rc())["source.values"] === "off", "source.values = off in muzio.rc");
   click(q("#opt-annotate"));
   await until(() => qa("#source .ann").length, "values back");
   await until(async () => (await rc())["source.values"] === "on", "source.values = on");
@@ -172,7 +172,7 @@ test("pane borders resize, stop at their limits, are saved, and reset", async ()
   await dragBorder(q('#wave-head-names .splitter'), -1000, 0);
   eq(names.offsetWidth, 100, "names column stops at its smallest");
   assert(q("#wave-names").offsetWidth === 100, "rows follow the header");
-  // Double-click resets one; Reset pane sizes resets all and clears giro.rc's layout keys.
+  // Double-click resets one; Reset pane sizes resets all and clears muzio.rc's layout keys.
   mouse(split, "dblclick", ...center(split));
   await until(() => left.offsetWidth === w0, `left width back to ${w0}`);
   click(q("#btn-settings"));
@@ -210,8 +210,8 @@ test("pane fonts are set in Settings, saved, and read back", async () => {
   eq(getComputedStyle(q("#tree")).fontSize, "15px", "hierarchy size");
   eq(getComputedStyle(q("#signals")).fontSize, "13px", "signals keep the default");
   const v = await until(async () => { const r = await rc(); return r["font.source"] && r; }, "fonts saved");
-  eq([v["font.source"], v["font.source.size"], v["font.hierarchy.size"], v["font.signals"]], ["DejaVu Sans Mono", "16", "15", undefined], "giro.rc");
-  // A giro.rc written by hand is read when the directory is opened.
+  eq([v["font.source"], v["font.source.size"], v["font.hierarchy.size"], v["font.signals"]], ["DejaVu Sans Mono", "16", "15", undefined], "muzio.rc");
+  // A muzio.rc written by hand is read when the directory is opened.
   await window.__TAURI__.core.invoke("save_rc", { dir: st.lastReq.cwd, values: { "font.signals.size": "18", "layout.left_width": "400", "source.values": "off" } });
   await loadSettings(st.lastReq.cwd);
   eq(getComputedStyle(q("#signals")).fontSize, "18px", "signals size read back");
@@ -241,7 +241,7 @@ test("the Signals pane lists the kinds asked for, filters names, and saves the k
   await until(() => names() === "clk result rst_n state" && q("#sig-kinds").textContent === "Ports ▾", "Ports");
   eq(q("#signals-count").textContent, "4/7", "count");
   await until(async () => (await rc())["signals.show"] === "input,output,inout", "signals.show saved");
-  // Read back from giro.rc, as on opening the directory.
+  // Read back from muzio.rc, as on opening the directory.
   await loadSettings(st.lastReq.cwd);
   await until(() => names() === "clk result rst_n state", "Ports read back");
   click(document.body); // closes the menu
@@ -303,10 +303,10 @@ test("Snap to changes puts the Cursor on the clicked signal's nearest change", a
   await until(() => Math.abs(st.cursor - near) <= 1, "Snap off again");
 });
 
-test("cleanup: settings back to defaults, giro.rc removed", async () => {
+test("cleanup: settings back to defaults, muzio.rc removed", async () => {
   const keys = Object.keys(await rc());
   await window.__TAURI__.core.invoke("save_rc", { dir: st.lastReq.cwd, values: Object.fromEntries(keys.map((k) => [k, null])) });
   await loadSettings(st.lastReq.cwd);
-  eq(Object.keys(await rc()).length, 0, "giro.rc keys");
+  eq(Object.keys(await rc()).length, 0, "muzio.rc keys");
   assert(q("#opt-annotate").checked, "values on");
 });

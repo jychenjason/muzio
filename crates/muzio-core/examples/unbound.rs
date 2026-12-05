@@ -1,6 +1,6 @@
 //! Lists waveform variables without a Binding, grouped by pattern: `unbound <db> <wave>`.
 use std::collections::BTreeMap;
-use giro_core::{Binding, DesignDb, Waveform};
+use muzio_core::{Binding, DesignDb, Waveform};
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();

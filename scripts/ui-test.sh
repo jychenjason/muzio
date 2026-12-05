@@ -8,7 +8,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 (cd app/src-tauri && cargo build --release -q) || exit 1
-GIRO="$ROOT/target/release/giro"
+MUZIO="$ROOT/target/release/muzio"
 RUN=()
 if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
   command -v xvfb-run >/dev/null || { echo "no display and no xvfb-run" >&2; exit 1; }
@@ -21,6 +21,6 @@ for t in "${TESTS[@]}"; do
   dir=$(sed -n 's|^// dir: *||p' "$t" | head -1)
   read -r -a args <<< "$(sed -n 's|^// args: *||p' "$t" | head -1)"
   echo "== $(basename "$t")  ($dir)"
-  (cd "$ROOT/$dir" && GIRO_UI_TEST="$t" "${RUN[@]}" "$GIRO" "${args[@]}" 2>/dev/null) || status=1
+  (cd "$ROOT/$dir" && MUZIO_UI_TEST="$t" "${RUN[@]}" "$MUZIO" "${args[@]}" 2>/dev/null) || status=1
 done
 exit $status

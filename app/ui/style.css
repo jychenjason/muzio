@@ -153,3 +153,6 @@ body.zooming, body.zooming * { cursor: col-resize !important; user-select: none 
 .popover hr { border: 0; border-top: 1px solid var(--line); margin: 3px 0; width: 100%; }
 .popover button { margin-top: 2px; }
 .popover .hint { color: var(--dim); }
+
+.about { display: flex; align-items: center; gap: 8px; }
+.about img { border-radius: 6px; }

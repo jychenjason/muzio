@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=giro
+Name=muzio
 GenericName=SystemVerilog debugger
 Comment=SystemVerilog design hierarchy, tracing and waveforms
-Exec=giro
-Icon=giro
+Exec=muzio
+Icon=muzio
 Terminal=false
 Categories=Development;Electronics;

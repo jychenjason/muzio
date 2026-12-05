@@ -1,14 +1,14 @@
-// giro: Tauri shell over giro-core. Commands are thin wrappers around `Session`.
+// muzio: Tauri shell over muzio-core. Commands are thin wrappers around `Session`.
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
-use giro_core::search::{Control, Query, Search};
-use giro_core::session::{Annotation, Children, ScopeSource, SignalTarget, TrackData, View};
-use giro_core::value::Radix;
-use giro_core::{ScopeBindingRule, Session};
+use muzio_core::search::{Control, Query, Search};
+use muzio_core::session::{Annotation, Children, ScopeSource, SignalTarget, TrackData, View};
+use muzio_core::value::Radix;
+use muzio_core::{ScopeBindingRule, Session};
 
 #[derive(Default)]
 struct App {
@@ -106,8 +106,8 @@ fn read_rules(path: &Path) -> Result<Vec<ScopeBindingRule>, String> {
     Ok(rules)
 }
 
-/// `giro -f run.f -top tb_top -wave sim.fst [-vtop map.txt]` (also accepts `--top`, `-ssf`),
-/// or `giro -session x.giro`.
+/// `muzio -f run.f -top tb_top -wave sim.fst [-vtop map.txt]` (also accepts `--top`, `-ssf`),
+/// or `muzio -session x.muzio`.
 fn parse_args() -> Option<OpenRequest> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut req = OpenRequest { cwd: std::env::current_dir().ok()?.display().to_string(), ..Default::default() };
@@ -120,7 +120,7 @@ fn parse_args() -> Option<OpenRequest> {
             "-wave" | "--wave" | "-ssf" => req.wave = val,
             "-vtop" => match val.as_deref().map(|v| read_rules(&Path::new(&req.cwd).join(v))) {
                 Some(Ok(rules)) => req.rules.extend(rules),
-                Some(Err(e)) => eprintln!("giro: {e}"),
+                Some(Err(e)) => eprintln!("muzio: {e}"),
                 None => {}
             },
             "-session" => {
@@ -136,9 +136,9 @@ fn parse_args() -> Option<OpenRequest> {
                             r.session = Some(v);
                             return Some(r);
                         }
-                        eprintln!("giro: {}: not a Session file", path.display());
+                        eprintln!("muzio: {}: not a Session file", path.display());
                     }
-                    Err(e) => eprintln!("giro: {}: {e}", path.display()),
+                    Err(e) => eprintln!("muzio: {}: {e}", path.display()),
                 }
             }
             _ => {
@@ -152,15 +152,15 @@ fn parse_args() -> Option<OpenRequest> {
 }
 
 fn indexer() -> PathBuf {
-    if let Ok(p) = std::env::var("GIRO_INDEX") {
+    if let Ok(p) = std::env::var("MUZIO_INDEX") {
         return p.into();
     }
-    if let Some(p) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("giro-index"))) {
+    if let Some(p) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("muzio-index"))) {
         if p.exists() {
             return p;
         }
     }
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../build/indexer/giro-index"))
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../build/indexer/muzio-index"))
 }
 
 fn cache_path(req: &OpenRequest) -> PathBuf {
@@ -180,7 +180,7 @@ fn cache_path(req: &OpenRequest) -> PathBuf {
     for b in key.bytes() {
         h = (h ^ b as u64).wrapping_mul(1099511628211);
     }
-    PathBuf::from(home).join(".cache/giro").join(format!("{h:016x}.db"))
+    PathBuf::from(home).join(".cache/muzio").join(format!("{h:016x}.db"))
 }
 
 fn run_indexer(req: &OpenRequest, out: &Path) -> CmdResult<()> {
@@ -193,9 +193,9 @@ fn run_indexer(req: &OpenRequest, out: &Path) -> CmdResult<()> {
     if let Some(t) = &req.top {
         cmd.args(["--top", t]);
     }
-    let o = cmd.arg("-o").arg(out).output().map_err(|e| format!("cannot run giro-index: {e}"))?;
+    let o = cmd.arg("-o").arg(out).output().map_err(|e| format!("cannot run muzio-index: {e}"))?;
     if !o.status.success() {
-        return Err(format!("giro-index failed:\n{}", String::from_utf8_lossy(&o.stderr)));
+        return Err(format!("muzio-index failed:\n{}", String::from_utf8_lossy(&o.stderr)));
     }
     Ok(())
 }
@@ -525,7 +525,7 @@ fn search_progress(app: State<App>) -> Option<(u64, f64)> {
 }
 
 #[tauri::command]
-fn signal_row(app: State<App>, signal: i64) -> CmdResult<Option<giro_core::session::SignalRow>> {
+fn signal_row(app: State<App>, signal: i64) -> CmdResult<Option<muzio_core::session::SignalRow>> {
     with(&app, |l| Ok(l.session.signal_row(signal)))
 }
 
@@ -542,18 +542,18 @@ fn wave_target(app: State<App>, wave_path: String) -> CmdResult<Option<SignalTar
 #[derive(Serialize)]
 struct TraceView {
     #[serde(flatten)]
-    hit: giro_core::trace::TraceHit,
+    hit: muzio_core::trace::TraceHit,
     /// The source line of the site, trimmed.
     text: String,
     scope_path: String,
 }
 
 #[tauri::command]
-fn trace(app: State<App>, signal: i64, role: giro_core::trace::Role) -> CmdResult<Vec<TraceView>> {
+fn trace(app: State<App>, signal: i64, role: muzio_core::trace::Role) -> CmdResult<Vec<TraceView>> {
     with(&app, |l| {
         let db = &l.session.db;
         let mut files: std::collections::HashMap<String, Vec<String>> = Default::default();
-        Ok(giro_core::trace::trace(db, signal, role)
+        Ok(muzio_core::trace::trace(db, signal, role)
             .into_iter()
             .map(|hit| {
                 let lines = files.entry(hit.loc.file.clone()).or_insert_with(|| {
@@ -568,19 +568,19 @@ fn trace(app: State<App>, signal: i64, role: giro_core::trace::Role) -> CmdResul
 }
 
 #[tauri::command]
-fn diagnostics(app: State<App>) -> CmdResult<Vec<giro_core::design::Diagnostic>> {
+fn diagnostics(app: State<App>) -> CmdResult<Vec<muzio_core::design::Diagnostic>> {
     with(&app, |l| Ok(l.session.db.diagnostics().to_vec()))
 }
 
-/// Opens a file in the user's editor: `GIRO_EDITOR` with `{file}` and `{line}`, default `code -g {file}:{line}`.
+/// Opens a file in the user's editor: `MUZIO_EDITOR` with `{file}` and `{line}`, default `code -g {file}:{line}`.
 #[tauri::command]
 fn open_external(file: String, line: u32) -> CmdResult<()> {
-    let tpl = std::env::var("GIRO_EDITOR").unwrap_or_else(|_| "code -g {file}:{line}".into());
+    let tpl = std::env::var("MUZIO_EDITOR").unwrap_or_else(|_| "code -g {file}:{line}".into());
     let parts: Vec<String> = tpl
         .split_whitespace()
         .map(|p| p.replace("{file}", &file).replace("{line}", &line.to_string()))
         .collect();
-    let (cmd, args) = parts.split_first().ok_or("GIRO_EDITOR is empty")?;
+    let (cmd, args) = parts.split_first().ok_or("MUZIO_EDITOR is empty")?;
     Command::new(cmd).args(args).spawn().map_err(err)?;
     Ok(())
 }
@@ -743,14 +743,23 @@ fn app_version() -> &'static str {
     VERSION
 }
 
-/// Settings file of a working directory: `giro.rc`, one `key = value` per line, `#` comments.
-const RC_NAME: &str = "giro.rc";
-const RC_HEADER: &str = "# giro settings for this working directory: one `key = value` per line, # starts a comment.\n\
-# giro rewrites the values it changes and keeps everything else (comments, unknown keys).\n";
+/// Settings file of a working directory: `muzio.rc`, one `key = value` per line, `#` comments.
+const RC_NAME: &str = "muzio.rc";
+const RC_HEADER: &str = "# muzio settings for this working directory: one `key = value` per line, # starts a comment.\n\
+# muzio rewrites the values it changes and keeps everything else (comments, unknown keys).\n";
 
 fn rc_path(dir: &str) -> PathBuf {
     let d = if dir.is_empty() { std::env::current_dir().unwrap_or_default() } else { PathBuf::from(dir) };
     d.join(RC_NAME)
+}
+
+/// The text of `dir`'s settings: muzio.rc, or the giro.rc of before the rename while there is
+/// no muzio.rc (the first save then writes muzio.rc from it; giro.rc is left as it is).
+fn rc_text(dir: &str) -> String {
+    let path = rc_path(dir);
+    std::fs::read_to_string(&path)
+        .or_else(|_| std::fs::read_to_string(path.with_file_name("giro.rc")))
+        .unwrap_or_default()
 }
 
 /// `key = value` of a line, if it is one.
@@ -770,21 +779,21 @@ struct Rc {
     values: std::collections::BTreeMap<String, String>,
 }
 
-/// The settings of `dir` (empty when it has no giro.rc).
+/// The settings of `dir` (empty when it has no muzio.rc).
 #[tauri::command]
 fn load_rc(dir: String) -> Rc {
     let path = rc_path(&dir);
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let text = rc_text(&dir);
     let values = text.lines().filter_map(rc_entry).map(|(k, v)| (k.to_string(), v.to_string())).collect();
     Rc { path: path.display().to_string(), values }
 }
 
-/// Sets values in `dir`'s giro.rc (`None` removes the key), keeping its other lines. A file
-/// left with no keys and only giro's own header is removed.
+/// Sets values in `dir`'s muzio.rc (`None` removes the key), keeping its other lines. A file
+/// left with no keys and only muzio's own header is removed.
 #[tauri::command]
 fn save_rc(dir: String, values: std::collections::BTreeMap<String, Option<String>>) -> CmdResult<String> {
     let path = rc_path(&dir);
-    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let old = rc_text(&dir);
     let mut todo = values.clone();
     let mut lines: Vec<String> = Vec::new();
     for line in old.lines() {
@@ -842,10 +851,10 @@ fn font_families() -> Fonts {
     Fonts { monospace, other }
 }
 
-/// The UI test to run (`GIRO_UI_TEST`: a test file, with `harness.js` beside it), as one script.
+/// The UI test to run (`MUZIO_UI_TEST`: a test file, with `harness.js` beside it), as one script.
 #[tauri::command]
 fn ui_test_script() -> CmdResult<Option<String>> {
-    let Some(path) = std::env::var_os("GIRO_UI_TEST") else { return Ok(None) };
+    let Some(path) = std::env::var_os("MUZIO_UI_TEST") else { return Ok(None) };
     let path = PathBuf::from(path);
     let harness = std::fs::read_to_string(path.with_file_name("harness.js")).map_err(err)?;
     let test = std::fs::read_to_string(&path).map_err(err)?;
@@ -867,12 +876,12 @@ fn ui_test_report(passed: u32, failed: u32, log: Vec<String>) {
 
 fn main() {
     if std::env::args().skip(1).any(|a| a == "--version" || a == "-V") {
-        println!("giro {VERSION}");
+        println!("muzio {VERSION}");
         return;
     }
-    if std::env::var_os("GIRO_UI_TEST").is_some() {
+    if std::env::var_os("MUZIO_UI_TEST").is_some() {
         // A UI test that never reports (a hung page) fails instead of running forever.
-        let secs = std::env::var("GIRO_UI_TEST_TIMEOUT").ok().and_then(|s| s.parse().ok()).unwrap_or(180);
+        let secs = std::env::var("MUZIO_UI_TEST_TIMEOUT").ok().and_then(|s| s.parse().ok()).unwrap_or(180);
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(secs));
             eprintln!("UI test timed out after {secs} s");
@@ -883,7 +892,12 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             if let Some(w) = app.get_webview_window("main") {
-                let _ = w.set_title(&format!("giro {VERSION}"));
+                let _ = w.set_title(&format!("muzio {VERSION}"));
+                // The icon for the taskbar and window switcher: a small one, as panels draw the
+                // window's icon at that size (the 512 px icon.png is for the installed launcher).
+                if let Ok(icon) = tauri::image::Image::from_bytes(include_bytes!("../icons/64x64.png")) {
+                    let _ = w.set_icon(icon);
+                }
             }
             Ok(())
         })
@@ -928,5 +942,5 @@ fn main() {
             ui_test_report
         ])
         .run(tauri::generate_context!())
-        .expect("error while running giro");
+        .expect("error while running muzio");
 }

@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/giro-core", "app/src-tauri"]
+members = ["crates/muzio-core", "app/src-tauri"]
 
 # fst-reader with a fix for time-filtered reads (see third_party/fst-reader/src/reader.rs,
-# "giro patch"): the first section read skipped its frame when it was not the file's first.
+# "muzio patch"): the first section read skipped its frame when it was not the file's first.
 [patch.crates-io]
 fst-reader = { path = "third_party/fst-reader" }

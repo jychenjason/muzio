@@ -1,5 +1,5 @@
 mod common;
-use giro_core::Waveform;
+use muzio_core::Waveform;
 
 fn wave() -> Waveform {
     Waveform::open(common::golden_wave("basic", "fst")).unwrap()

@@ -1,9 +1,9 @@
 //! Track windows read as background jobs: the same Tracks as the Session's own, and cancellable.
 mod common;
-use giro_core::search::Control;
-use giro_core::session::{Fetch, View};
-use giro_core::value::Radix;
-use giro_core::Session;
+use muzio_core::search::Control;
+use muzio_core::session::{Fetch, View};
+use muzio_core::value::Radix;
+use muzio_core::Session;
 
 fn session() -> Session {
     Session::open(common::golden_db("basic"), Some(&common::golden_wave("basic", "fst")), vec![]).unwrap()

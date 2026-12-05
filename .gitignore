@@ -7,7 +7,7 @@ golden/**/sim.vcd
 golden/**/obj_dir/
 /app/src-tauri/gen/
 golden/ibex/*.log
-golden/**/*.giro
+golden/**/*.muzio
 dist/
-golden/**/giro.rc
+golden/**/muzio.rc
 .claude/settings.local.json

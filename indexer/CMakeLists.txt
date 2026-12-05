@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(giro_index CXX)
+project(muzio_index CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -16,11 +16,11 @@ FetchContent_MakeAvailable(slang)
 
 find_package(SQLite3 REQUIRED)
 
-add_executable(giro-index src/main.cpp)
-target_link_libraries(giro-index PRIVATE slang::slang SQLite::SQLite3)
+add_executable(muzio-index src/main.cpp)
+target_link_libraries(muzio-index PRIVATE slang::slang SQLite::SQLite3)
 
 # Embed schema.sql as a C++ raw string.
-file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/schema.sql GIRO_SCHEMA)
-file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/schema.inc "R\"SQL(${GIRO_SCHEMA})SQL\"")
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/src/schema.sql MUZIO_SCHEMA)
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/gen/schema.inc "R\"SQL(${MUZIO_SCHEMA})SQL\"")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/schema.sql)
-target_include_directories(giro-index PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/gen)
+target_include_directories(muzio-index PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/gen)

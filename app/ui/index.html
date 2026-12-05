@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>giro</title>
+  <title>muzio</title>
+  <link rel="icon" href="logo.png" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -11,7 +12,7 @@
     <button id="btn-reload" title="Reload the Waveform File (also automatic when the file changes)">Reload wave</button>
     <button id="btn-save" title="Save the Session (signals, cursor, markers, bindings)">Save session…</button>
     <button id="btn-bindings" title="Scope Binding Rules between the waveform and the design">Bindings…</button>
-    <button id="btn-settings" title="Fonts, layout and version (saved in giro.rc of the working directory)">Settings…</button>
+    <button id="btn-settings" title="Fonts, layout and version (saved in muzio.rc of the working directory)">Settings…</button>
     <span class="sep"></span>
     <label><input type="checkbox" id="sync-cursor" checked /> Cursor sync</label>
     <label><input type="checkbox" id="sync-selection" checked /> Selection sync</label>
@@ -39,7 +40,7 @@
     </section>
     <section id="source-pane" class="drop-rtl">
       <div class="pane-title"><span id="source-title">Source</span>
-        <button id="btn-editor" title="Open in external editor ($GIRO_EDITOR)">Open in editor</button></div>
+        <button id="btn-editor" title="Open in external editor ($MUZIO_EDITOR)">Open in editor</button></div>
       <div id="source"></div>
       <div id="trace-panel" hidden>
         <div class="splitter row" data-var="--trace-h" data-dir="-1" title="Drag to resize; double-click to reset"></div>
@@ -106,7 +107,7 @@
     <form method="dialog">
       <h3>Save session</h3>
       <div class="field"><label for="save-path">Session file (relative to the working dir)</label>
-        <div class="pick"><input id="save-path" name="path" size="60" value="giro_session.giro" /><button type="button" id="save-browse">Browse…</button></div></div>
+        <div class="pick"><input id="save-path" name="path" size="60" value="muzio_session.muzio" /><button type="button" id="save-browse">Browse…</button></div></div>
       <menu><button value="cancel">Cancel</button><button value="ok">Save</button></menu>
     </form>
   </dialog>
@@ -134,7 +135,7 @@
       <p><label class="inline"><input type="checkbox" id="set-annotate" /> Values at the Cursor in the source (also the toolbar's <i>Values</i>)</label></p>
       <p><button type="button" id="layout-reset">Reset pane sizes</button> <span class="hint">Pane borders can be dragged; double-click one to reset it.</span></p>
       <p class="hint">Saved in <span id="rc-path"></span></p>
-      <p class="hint" id="about"></p>
+      <p class="hint about"><img src="logo.png" alt="" width="32" height="32" /><span id="about"></span></p>
       <menu><button value="cancel">Cancel</button><button value="ok" autofocus>Apply</button></menu>
     </form>
   </dialog>

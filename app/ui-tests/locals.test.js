@@ -20,6 +20,6 @@ test("each kind lists its signals of u_pad", async () => {
   await until(() => names() === "d io oe" && q("#sig-kinds").textContent === "in, inout ▾", `in, inout (is ${q("#sig-kinds").textContent})`);
   toggle("all");
   await until(() => names().split(" ").length === 6, "all again");
-  // Leave no giro.rc behind.
+  // Leave no muzio.rc behind.
   await window.__TAURI__.core.invoke("save_rc", { dir: st.lastReq.cwd, values: { "signals.show": null } });
 });

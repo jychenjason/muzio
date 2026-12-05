@@ -1,4 +1,4 @@
-// giro frontend: hierarchy, source view with Annotations, waveform, and the links between them.
+// muzio frontend: hierarchy, source view with Annotations, waveform, and the links between them.
 "use strict";
 const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
@@ -1107,9 +1107,9 @@ $("btn-save").onclick = () => $("save-dialog").showModal();
 $("save-browse").onclick = async () => {
   const cwd = st.lastReq?.cwd ?? "";
   const cur = absolute($("save-path").value.trim(), cwd);
-  const p = await pickPath("save", "Save session as", cur || cwd, [{ name: "Sessions (*.giro)", extensions: ["giro"] }], basename(cur || "giro_session.giro"));
+  const p = await pickPath("save", "Save session as", cur || cwd, [{ name: "Sessions (*.muzio)", extensions: ["muzio"] }], basename(cur || "muzio_session.muzio"));
   // The chooser adds no extension: a name without one is a Session file.
-  if (p) $("save-path").value = relative(/\.[^/]*$/.test(basename(p)) ? p : `${p}.giro`, cwd);
+  if (p) $("save-path").value = relative(/\.[^/]*$/.test(basename(p)) ? p : `${p}.muzio`, cwd);
 };
 $("save-dialog").addEventListener("close", async () => {
   if ($("save-dialog").returnValue !== "ok") return;
@@ -1212,7 +1212,7 @@ setInterval(async () => {
   seenStamp = stamp;
 }, 2000);
 
-// ---------- settings: giro.rc of the working directory ----------
+// ---------- settings: muzio.rc of the working directory ----------
 // Pane sizes, pane fonts and source values, as `key = value` lines (see save_rc). Kept per
 // working directory, read when a design from another directory is opened.
 const LAYOUT = {
@@ -1262,7 +1262,7 @@ function applyAnnotate() {
   refreshAnnotations();
 }
 
-/// Reads `dir`'s giro.rc and applies it (defaults for what it does not set).
+/// Reads `dir`'s muzio.rc and applies it (defaults for what it does not set).
 async function loadSettings(dir) {
   const rc = await invoke("load_rc", { dir: dir ?? "" }).catch(() => ({ path: "", values: {} }));
   cfg.dir = dir ?? ""; cfg.path = rc.path;
@@ -1288,7 +1288,7 @@ async function loadSettings(dir) {
   if ($("opt-annotate").checked !== cfg.annotate) applyAnnotate();
   viewChanged();
 }
-/// Writes changed settings (`null` removes a key) to the working directory's giro.rc.
+/// Writes changed settings (`null` removes a key) to the working directory's muzio.rc.
 async function saveSettings(values) {
   try { cfg.path = await invoke("save_rc", { dir: cfg.dir ?? "", values }); }
   catch (e) { status(`Settings not saved: ${e}`); }
@@ -1390,8 +1390,8 @@ $("btn-settings").onclick = async () => {
     tr.querySelector(".fs").value = f.size || "";
   }
   $("set-annotate").checked = cfg.annotate;
-  $("rc-path").textContent = cfg.path || "giro.rc";
-  $("about").textContent = `giro ${await invoke("app_version")}`;
+  $("rc-path").textContent = cfg.path || "muzio.rc";
+  $("about").textContent = `muzio ${await invoke("app_version")}`;
   $("settings-dialog").showModal();
   if (!fontsListed) {
     fontsListed = true;
@@ -1436,8 +1436,8 @@ $("settings-dialog").addEventListener("close", () => {
     st.lastReq = { ...req, session: null };
     await openDesign(req);
     await restoreSession(req.session?.ui);
-  } else status("Open a design: Open…  (or start with: giro -f run.f -top tb_top -wave sim.fst  |  giro -session x.giro)");
-  // A UI test (GIRO_UI_TEST), run in this page's global scope.
+  } else status("Open a design: Open…  (or start with: muzio -f run.f -top tb_top -wave sim.fst  |  muzio -session x.muzio)");
+  // A UI test (MUZIO_UI_TEST), run in this page's global scope.
   const uiTest = await invoke("ui_test_script").catch((e) => { console.error(e); return null; });
   if (uiTest) (0, eval)(uiTest);
 })();

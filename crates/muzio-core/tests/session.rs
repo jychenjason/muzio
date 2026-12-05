@@ -1,7 +1,7 @@
 mod common;
-use giro_core::session::View;
-use giro_core::value::Radix;
-use giro_core::Session;
+use muzio_core::session::View;
+use muzio_core::value::Radix;
+use muzio_core::Session;
 
 fn all(s: &Session) -> View {
     View { t0: 0, t1: s.end_time(), px: s.end_time() }

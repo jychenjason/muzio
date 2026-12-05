@@ -2,10 +2,10 @@
 //! Session (binding, values, annotations, tracks, searches). The FST paths are tested in depth
 //! elsewhere; here the VCD ones are held to them.
 mod common;
-use giro_core::search::{Control, Query, Search};
-use giro_core::session::{Fetch, View};
-use giro_core::value::Radix;
-use giro_core::Session;
+use muzio_core::search::{Control, Query, Search};
+use muzio_core::session::{Fetch, View};
+use muzio_core::value::Radix;
+use muzio_core::Session;
 
 fn open(ext: &str) -> Session {
     Session::open(common::golden_db("basic"), Some(&common::golden_wave("basic", ext)), vec![]).unwrap()
@@ -131,6 +131,6 @@ fn elements_of_a_large_array_are_made_when_asked_for() {
         assert_eq!(s.values_at(&[id], 5, Radix::Hex), vec![Some("e1".into())], "{ext}");
         assert_eq!(s.values_at(&[id], 25, Radix::Hex), vec![Some("7e".into())], "{ext}");
         // Tracing an element finds the array's drivers.
-        assert!(!giro_core::trace::trace(&s.db, id, giro_core::trace::Role::Driver).is_empty());
+        assert!(!muzio_core::trace::trace(&s.db, id, muzio_core::trace::Role::Driver).is_empty());
     }
 }

@@ -1,6 +1,6 @@
 mod common;
-use giro_core::trace::{trace, Role, TraceHit};
-use giro_core::DesignDb;
+use muzio_core::trace::{trace, Role, TraceHit};
+use muzio_core::DesignDb;
 
 fn db() -> DesignDb {
     DesignDb::open(common::golden_db("basic")).unwrap()

@@ -1,21 +1,21 @@
 [package]
-name = "giro"
+name = "muzio"
 version = "0.3.0"
 edition = "2021"
-description = "giro: SystemVerilog RTL and waveform debugger"
+description = "muzio: SystemVerilog RTL and waveform debugger"
 
 [[bin]]
-name = "giro"
+name = "muzio"
 path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["image-png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-giro-core = { path = "../../crates/giro-core" }
+muzio-core = { path = "../../crates/muzio-core" }
 tauri-plugin-dialog = "2"
 
 [features]
