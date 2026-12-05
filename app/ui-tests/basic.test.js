@@ -120,3 +120,109 @@ test("the Open dialog starts from the open design and offers the Filelist's Tops
   eq(qa("#open-dialog [data-pick]").length, 3, "Browse buttons");
   q("#open-dialog").close("cancel");
 });
+
+// ---------- settings (giro.rc in golden/basic; removed at the end) ----------
+const rc = () => window.__TAURI__.core.invoke("load_rc", { dir: st.lastReq.cwd }).then((r) => r.values);
+
+test("the version is shown in Settings", async () => {
+  const v = await window.__TAURI__.core.invoke("app_version");
+  assert(/^\d+\.\d+\.\d+$/.test(v), `version ${v}`);
+  click(q("#btn-settings"));
+  await until(() => q("#settings-dialog[open]") && q("#about").textContent === `giro ${v}`, "Settings with the version");
+  assert(q("#rc-path").textContent.endsWith("/golden/basic/giro.rc"), q("#rc-path").textContent);
+  q("#settings-dialog").close("cancel");
+});
+
+test("Values off removes the source values and is saved", async () => {
+  await until(() => qa("#source .ann").length, "values in the source");
+  click(q("#opt-annotate"));
+  await until(() => !qa("#source .ann").length, "no values in the source");
+  await until(async () => (await rc())["source.values"] === "off", "source.values = off in giro.rc");
+  click(q("#opt-annotate"));
+  await until(() => qa("#source .ann").length, "values back");
+  await until(async () => (await rc())["source.values"] === "on", "source.values = on");
+});
+
+/// Drags a pane border by (dx, dy).
+async function dragBorder(h, dx, dy) {
+  const [x, y] = center(h);
+  mouse(h, "mousedown", x, y);
+  for (let i = 1; i <= 4; i++) { mouse(document, "mousemove", x + (dx * i) / 4, y + (dy * i) / 4); await sleep(10); }
+  mouse(document, "mouseup", x + dx, y + dy);
+  await sleep(50);
+}
+
+test("pane borders resize, stop at their limits, are saved, and reset", async () => {
+  const left = q("#left"), split = q('#left > .splitter[data-var="--left-w"]');
+  const w0 = left.offsetWidth;
+  await dragBorder(split, 100, 0);
+  await until(() => Math.abs(left.offsetWidth - (w0 + 100)) <= 1, `left width ${w0 + 100} (is ${left.offsetWidth})`);
+  await until(async () => (await rc())["layout.left_width"] === String(left.offsetWidth), "layout.left_width saved");
+  await dragBorder(split, -2000, 0);
+  eq(left.offsetWidth, 180, "left width stops at its smallest");
+  // The waveform pane: dragging its top border up makes it taller; the source keeps its smallest.
+  const wave = q("#wave-pane"), wsplit = q('#wave-pane > .splitter');
+  const h0 = wave.offsetHeight;
+  await dragBorder(wsplit, 0, -60);
+  await until(() => Math.abs(wave.offsetHeight - (h0 + 60)) <= 1, `wave height ${h0 + 60} (is ${wave.offsetHeight})`);
+  await dragBorder(wsplit, 0, -3000);
+  assert(q("#source-pane").offsetHeight >= 139, `source height ${q("#source-pane").offsetHeight}`);
+  // The waveform's name column.
+  const names = q("#wave-head-names"), n0 = names.offsetWidth;
+  await dragBorder(q('#wave-head-names .splitter'), -1000, 0);
+  eq(names.offsetWidth, 100, "names column stops at its smallest");
+  assert(q("#wave-names").offsetWidth === 100, "rows follow the header");
+  // Double-click resets one; Reset pane sizes resets all and clears giro.rc's layout keys.
+  mouse(split, "dblclick", ...center(split));
+  await until(() => left.offsetWidth === w0, `left width back to ${w0}`);
+  click(q("#btn-settings"));
+  await until(() => q("#settings-dialog[open]"), "Settings");
+  click(q("#layout-reset"));
+  q("#settings-dialog").close("cancel");
+  await until(() => names.offsetWidth === n0 && wave.offsetHeight === h0, "all sizes back");
+  await until(async () => !Object.keys(await rc()).some((k) => k.startsWith("layout.")), "no layout keys left");
+});
+
+test("the trace panel's border resizes it, leaving the source its smallest", async () => {
+  click(byText("#signals .sigrow .nm", "result").closest(".sigrow"));
+  key("d");
+  const panel = await until(() => !q("#trace-panel").hidden && q("#trace-panel"), "the trace panel");
+  const h0 = panel.offsetHeight;
+  await dragBorder(q("#trace-panel > .splitter"), 0, -50);
+  await until(() => Math.abs(panel.offsetHeight - (h0 + 50)) <= 1, `trace height ${h0 + 50} (is ${panel.offsetHeight})`);
+  await dragBorder(q("#trace-panel > .splitter"), 0, -3000);
+  assert(q("#source-pane").clientHeight - panel.offsetHeight >= 99, `source left ${q("#source-pane").clientHeight - panel.offsetHeight}`);
+  mouse(q("#trace-panel > .splitter"), "dblclick", ...center(q("#trace-panel > .splitter")));
+  click(q("#trace-close"));
+});
+
+test("pane fonts are set in Settings, saved, and read back", async () => {
+  click(q("#btn-settings"));
+  await until(() => q("#settings-dialog[open]"), "Settings");
+  await until(() => qa("#font-list option").length, "installed fonts listed");
+  const row = (p) => q(`#font-table tr[data-font="${p}"]`);
+  row("source").querySelector(".ff").value = "DejaVu Sans Mono";
+  row("source").querySelector(".fs").value = "16";
+  row("hierarchy").querySelector(".fs").value = "15";
+  q("#settings-dialog").close("ok");
+  await until(() => getComputedStyle(q("#source")).fontSize === "16px", "source at 16px");
+  assert(/DejaVu Sans Mono/.test(getComputedStyle(q("#source")).fontFamily), getComputedStyle(q("#source")).fontFamily);
+  eq(getComputedStyle(q("#tree")).fontSize, "15px", "hierarchy size");
+  eq(getComputedStyle(q("#signals")).fontSize, "13px", "signals keep the default");
+  const v = await until(async () => { const r = await rc(); return r["font.source"] && r; }, "fonts saved");
+  eq([v["font.source"], v["font.source.size"], v["font.hierarchy.size"], v["font.signals"]], ["DejaVu Sans Mono", "16", "15", undefined], "giro.rc");
+  // A giro.rc written by hand is read when the directory is opened.
+  await window.__TAURI__.core.invoke("save_rc", { dir: st.lastReq.cwd, values: { "font.signals.size": "18", "layout.left_width": "400", "source.values": "off" } });
+  await loadSettings(st.lastReq.cwd);
+  eq(getComputedStyle(q("#signals")).fontSize, "18px", "signals size read back");
+  eq(q("#left").offsetWidth, 400, "left width read back");
+  await until(() => !qa("#source .ann").length && !q("#opt-annotate").checked, "values off read back");
+});
+
+test("cleanup: settings back to defaults, giro.rc removed", async () => {
+  const keys = Object.keys(await rc());
+  await window.__TAURI__.core.invoke("save_rc", { dir: st.lastReq.cwd, values: Object.fromEntries(keys.map((k) => [k, null])) });
+  await loadSettings(st.lastReq.cwd);
+  eq(Object.keys(await rc()).length, 0, "giro.rc keys");
+  assert(q("#opt-annotate").checked, "values on");
+});

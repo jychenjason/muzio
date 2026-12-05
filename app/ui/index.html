@@ -11,10 +11,12 @@
     <button id="btn-reload" title="Reload the Waveform File (also automatic when the file changes)">Reload wave</button>
     <button id="btn-save" title="Save the Session (signals, cursor, markers, bindings)">Save session…</button>
     <button id="btn-bindings" title="Scope Binding Rules between the waveform and the design">Bindings…</button>
+    <button id="btn-settings" title="Fonts, layout and version (saved in giro.rc of the working directory)">Settings…</button>
     <span class="sep"></span>
     <label><input type="checkbox" id="sync-cursor" checked /> Cursor sync</label>
     <label><input type="checkbox" id="sync-selection" checked /> Selection sync</label>
     <label><input type="checkbox" id="sync-scope" checked /> Scope sync</label>
+    <label title="Print each signal's value at the Cursor next to it in the source"><input type="checkbox" id="opt-annotate" checked /> Values</label>
     <span class="sep"></span>
     <label>Radix <select id="radix">
       <option value="hex">hex</option><option value="dec">dec</option>
@@ -29,20 +31,23 @@
     <section id="left">
       <div class="pane-title">Hierarchy</div>
       <div id="tree" class="drop-rtl"></div>
-      <div class="pane-title">Signals <span id="signals-scope"></span></div>
+      <div class="pane-title" id="signals-title"><div class="splitter row" data-var="--tree-h" data-dir="1" title="Drag to resize; double-click to reset"></div>Signals <span id="signals-scope"></span></div>
       <div id="signals" class="drop-rtl"></div>
+      <div class="splitter col" data-var="--left-w" data-dir="1" title="Drag to resize; double-click to reset"></div>
     </section>
     <section id="source-pane" class="drop-rtl">
       <div class="pane-title"><span id="source-title">Source</span>
         <button id="btn-editor" title="Open in external editor ($GIRO_EDITOR)">Open in editor</button></div>
       <div id="source"></div>
       <div id="trace-panel" hidden>
+        <div class="splitter row" data-var="--trace-h" data-dir="-1" title="Drag to resize; double-click to reset"></div>
         <div class="pane-title"><span id="trace-title"></span><button id="trace-close" title="Close">✕</button></div>
         <div id="trace-list"></div>
       </div>
     </section>
   </main>
   <section id="wave-pane">
+    <div class="splitter row" data-var="--wave-h" data-dir="-1" title="Drag to resize; double-click to reset"></div>
     <div id="wave-toolbar">
       <button id="zoom-in">＋</button><button id="zoom-out">－</button><button id="zoom-fit">Fit</button>
       <span class="sep"></span>
@@ -55,7 +60,7 @@
       <span class="sep"></span>
       <span id="cursor-info"></span>
     </div>
-    <div id="wave-head"><div id="wave-head-names">Signal</div><div id="wave-head-values">Value</div><canvas id="ruler" height="22"></canvas></div>
+    <div id="wave-head"><div id="wave-head-names">Signal<div class="splitter col" data-var="--names-w" data-dir="1" title="Drag to resize; double-click to reset"></div></div><div id="wave-head-values">Value<div class="splitter col" data-var="--values-w" data-dir="1" title="Drag to resize; double-click to reset"></div></div><canvas id="ruler" height="22"></canvas></div>
     <div id="wave-body">
       <div id="wave-names"></div>
       <div id="wave-values"></div>
@@ -97,6 +102,26 @@
       <menu><button value="cancel">Cancel</button><button value="ok">Add</button></menu>
     </form>
   </dialog>
+  <dialog id="settings-dialog">
+    <form method="dialog">
+      <h3>Settings</h3>
+      <table id="font-table">
+        <thead><tr><th></th><th>Font</th><th>Size</th></tr></thead>
+        <tbody>
+          <tr data-font="hierarchy"><td>Hierarchy</td><td><input class="ff" list="font-list" placeholder="default" size="28" /></td><td><input class="fs" type="number" min="8" max="32" placeholder="13" /></td></tr>
+          <tr data-font="signals"><td>Signals</td><td><input class="ff" list="font-list" placeholder="default" size="28" /></td><td><input class="fs" type="number" min="8" max="32" placeholder="13" /></td></tr>
+          <tr data-font="source"><td>Source</td><td><input class="ff" list="font-list" placeholder="default" size="28" /></td><td><input class="fs" type="number" min="8" max="32" placeholder="13" /></td></tr>
+        </tbody>
+      </table>
+      <datalist id="font-list"></datalist>
+      <p class="hint">Fixed-width fonts are listed first. Empty: the default (JetBrains Mono, else DejaVu Sans Mono, 13).</p>
+      <p><label class="inline"><input type="checkbox" id="set-annotate" /> Values at the Cursor in the source (also the toolbar's <i>Values</i>)</label></p>
+      <p><button type="button" id="layout-reset">Reset pane sizes</button> <span class="hint">Pane borders can be dragged; double-click one to reset it.</span></p>
+      <p class="hint">Saved in <span id="rc-path"></span></p>
+      <p class="hint" id="about"></p>
+      <menu><button value="cancel">Cancel</button><button value="ok" autofocus>Apply</button></menu>
+    </form>
+  </dialog>
   <dialog id="bind-dialog">
     <form method="dialog">
       <h3>Scope Binding Rules</h3>
@@ -109,7 +134,7 @@
         <input id="rules-file" placeholder="mapping file (wave_scope design_scope per line)" size="40" />
         <button type="button" id="rules-browse">Browse…</button>
         <button type="button" id="rules-load">Load file</button></p>
-      <menu><button value="cancel">Cancel</button><button value="ok">Apply</button></menu>
+      <menu><button value="cancel">Cancel</button><button value="ok" autofocus>Apply</button></menu>
     </form>
   </dialog>
   <dialog id="diag-dialog"><form method="dialog"><h3>Diagnostics</h3><div id="diag-list"></div><menu><button>Close</button></menu></form></dialog>

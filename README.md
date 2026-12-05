@@ -70,6 +70,7 @@ giro -f run.f -top tb_top -wave sim.fst
 | `-wave <file>` | VCD or FST (also `--wave`, `-ssf`) |
 | `-vtop <map>` | Scope Binding Rules, one `wave_scope design_scope` per line (`#` comments) |
 | `-session <x.giro>` | reopen a saved Session (design, waveform, rows, cursor, view) |
+| `--version` | print the version (also in the window title and **Settings…**) |
 
 With no options, **Open…** asks for the same things. The first open of a design runs the
 indexer and caches its Design Database in `~/.cache/giro/`; later opens of the same filelist and
@@ -124,6 +125,28 @@ simulator's extra root scope (e.g. Verilator's `TOP.`) is detected on its own. F
 else, such as a block-level waveform shown under its Instance in the full design, add a rule in
 **Bindings…**: the dialog lists the waveform's top scopes, and both fields complete names.
 Signals without data are shown in italics as **Unbound**.
+
+**Layout, fonts and source values.** Every pane border can be dragged (double-click one to
+reset it). Each pane keeps a smallest size: the left column 180 px (the source and waveform
+beside it 360 px), the hierarchy and the Signals list 60 px each, the source 140 px, the
+waveform 140 px, the waveform's name column 100 px and value column 60 px (its waves 200 px),
+the trace list 70 px (the source above it 100 px). **Values** in the toolbar turns the values
+printed in the source on and off. **Settings…** sets the font and size of the hierarchy, the
+Signals list and the source, and shows the version.
+
+These settings are kept per working directory, in its `giro.rc`, written when you change one
+and read when a design from that directory is opened:
+
+```ini
+# one `key = value` per line; giro keeps your comments and any keys it does not know
+layout.left_width = 400          # px; also layout.hierarchy_height, layout.wave_height,
+                                 # layout.trace_height, layout.wave_names_width, layout.wave_values_width
+font.source = Ubuntu Mono        # also font.hierarchy, font.signals
+font.source.size = 15
+source.values = off              # on (default) | off
+```
+
+A key left out means the default; removing every key removes the file.
 
 **Sessions.** **Save session…** writes the open design, waveform, rules, rows, Cursor, Markers
 and view to a `.giro` file; reopen it with `giro -session x.giro`.

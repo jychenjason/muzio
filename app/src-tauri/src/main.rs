@@ -736,6 +736,112 @@ fn sv_tokens(text: &str) -> Vec<String> {
     out
 }
 
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[tauri::command]
+fn app_version() -> &'static str {
+    VERSION
+}
+
+/// Settings file of a working directory: `giro.rc`, one `key = value` per line, `#` comments.
+const RC_NAME: &str = "giro.rc";
+const RC_HEADER: &str = "# giro settings for this working directory: one `key = value` per line, # starts a comment.\n\
+# giro rewrites the values it changes and keeps everything else (comments, unknown keys).\n";
+
+fn rc_path(dir: &str) -> PathBuf {
+    let d = if dir.is_empty() { std::env::current_dir().unwrap_or_default() } else { PathBuf::from(dir) };
+    d.join(RC_NAME)
+}
+
+/// `key = value` of a line, if it is one.
+fn rc_entry(line: &str) -> Option<(&str, &str)> {
+    let t = line.trim();
+    if t.starts_with('#') {
+        return None;
+    }
+    let (k, v) = t.split_once('=')?;
+    let k = k.trim();
+    (!k.is_empty()).then(|| (k, v.trim()))
+}
+
+#[derive(Serialize)]
+struct Rc {
+    path: String,
+    values: std::collections::BTreeMap<String, String>,
+}
+
+/// The settings of `dir` (empty when it has no giro.rc).
+#[tauri::command]
+fn load_rc(dir: String) -> Rc {
+    let path = rc_path(&dir);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let values = text.lines().filter_map(rc_entry).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    Rc { path: path.display().to_string(), values }
+}
+
+/// Sets values in `dir`'s giro.rc (`None` removes the key), keeping its other lines. A file
+/// left with no keys and only giro's own header is removed.
+#[tauri::command]
+fn save_rc(dir: String, values: std::collections::BTreeMap<String, Option<String>>) -> CmdResult<String> {
+    let path = rc_path(&dir);
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut todo = values.clone();
+    let mut lines: Vec<String> = Vec::new();
+    for line in old.lines() {
+        match rc_entry(line).map(|(k, _)| k.to_string()) {
+            Some(k) if todo.contains_key(&k) => {
+                if let Some(Some(v)) = todo.remove(&k) {
+                    lines.push(format!("{k} = {v}"));
+                }
+            }
+            _ => lines.push(line.to_string()),
+        }
+    }
+    for (k, v) in todo {
+        if let Some(v) = v {
+            lines.push(format!("{k} = {v}"));
+        }
+    }
+    let mut text = lines.join("\n");
+    if old.is_empty() {
+        text = format!("{RC_HEADER}{text}");
+    }
+    let has_keys = text.lines().any(|l| rc_entry(l).is_some());
+    let only_header = text.lines().all(|l| l.trim().is_empty() || RC_HEADER.lines().any(|h| h == l));
+    if !has_keys && only_header {
+        let _ = std::fs::remove_file(&path);
+    } else {
+        std::fs::write(&path, text + "\n").map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    Ok(path.display().to_string())
+}
+
+#[derive(Serialize)]
+struct Fonts {
+    monospace: Vec<String>,
+    other: Vec<String>,
+}
+
+/// Font families installed (fontconfig), fixed-width ones apart.
+#[tauri::command]
+fn font_families() -> Fonts {
+    let list = |pattern: &str| -> Vec<String> {
+        let out = Command::new("fc-list").args([pattern, "family"]).output().map(|o| o.stdout).unwrap_or_default();
+        let mut v: Vec<String> = String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|l| l.split(',').next())
+            .map(|f| f.trim().replace('\\', ""))
+            .filter(|f| !f.is_empty())
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    };
+    let monospace = list(":spacing=mono");
+    let other = list(":").into_iter().filter(|f| !monospace.contains(f)).collect();
+    Fonts { monospace, other }
+}
+
 /// The UI test to run (`GIRO_UI_TEST`: a test file, with `harness.js` beside it), as one script.
 #[tauri::command]
 fn ui_test_script() -> CmdResult<Option<String>> {
@@ -760,6 +866,10 @@ fn ui_test_report(passed: u32, failed: u32, log: Vec<String>) {
 }
 
 fn main() {
+    if std::env::args().skip(1).any(|a| a == "--version" || a == "-V") {
+        println!("giro {VERSION}");
+        return;
+    }
     if std::env::var_os("GIRO_UI_TEST").is_some() {
         // A UI test that never reports (a hung page) fails instead of running forever.
         let secs = std::env::var("GIRO_UI_TEST_TIMEOUT").ok().and_then(|s| s.parse().ok()).unwrap_or(180);
@@ -771,6 +881,12 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.set_title(&format!("giro {VERSION}"));
+            }
+            Ok(())
+        })
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             startup_args,
@@ -804,6 +920,10 @@ fn main() {
             open_external,
             ui_test_script,
             pick_path,
+            app_version,
+            load_rc,
+            save_rc,
+            font_families,
             filelist_modules,
             ui_test_report
         ])

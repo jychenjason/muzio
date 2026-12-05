@@ -9,3 +9,4 @@ golden/**/obj_dir/
 golden/ibex/*.log
 golden/**/*.giro
 dist/
+golden/**/giro.rc

@@ -41,6 +41,7 @@ function afterOpen(req) {
   $("title").title = `${title}\nin ${req.cwd}`;
   // A new Waveform File: the next poll takes its state as the one loaded.
   loadedStamp = seenStamp = null;
+  if (req.cwd !== cfg.dir) loadSettings(req.cwd);
   $("stale").hidden = i.stale_files.length === 0;
   $("stale-msg").textContent = `Design Database is stale: ${i.stale_files.length} source file(s) changed.`;
   $("diag-link").textContent = i.errors + i.warnings ? `${i.errors} error(s), ${i.warnings} warning(s)` : "";
@@ -174,6 +175,7 @@ async function collectNames(scopeId) {
 
 async function refreshAnnotations(render = true) {
   st.ann = new Map();
+  if (!cfg.annotate) { if (render && st.source) renderSource(true); return; }
   if (!st.source || st.source.instance == null || !st.info || !st.info.wave) return;
   const list = await call("annotations", { scope: st.source.instance, time: Math.round(st.cursor), radix: st.radix });
   for (const a of list) st.ann.set(a.name, a.text);
@@ -1145,9 +1147,170 @@ setInterval(async () => {
   seenStamp = stamp;
 }, 2000);
 
+// ---------- settings: giro.rc of the working directory ----------
+// Pane sizes, pane fonts and source values, as `key = value` lines (see save_rc). Kept per
+// working directory, read when a design from another directory is opened.
+const LAYOUT = {
+  // CSS variable: rc key, the element whose size it is, smallest size, largest size now.
+  "--left-w": { key: "layout.left_width", el: "left", w: true, min: 180, max: () => innerWidth - 360 },
+  "--tree-h": { key: "layout.hierarchy_height", el: "tree", min: 60,
+    max: () => $("left").clientHeight - 60 - 2 * $("signals-title").offsetHeight },
+  "--wave-h": { key: "layout.wave_height", el: "wave-pane", min: 140,
+    max: () => innerHeight - $("toolbar").offsetHeight - $("stale").offsetHeight - $("status").offsetHeight - 140 },
+  "--trace-h": { key: "layout.trace_height", el: "trace-panel", min: 70, max: () => $("source-pane").clientHeight - 100 },
+  "--names-w": { key: "layout.wave_names_width", el: "wave-head-names", w: true, min: 100,
+    max: () => $("wave-pane").clientWidth - $("wave-head-values").offsetWidth - 200 },
+  "--values-w": { key: "layout.wave_values_width", el: "wave-head-values", w: true, min: 60,
+    max: () => $("wave-pane").clientWidth - $("wave-head-names").offsetWidth - 200 },
+};
+const FONT_PANES = ["hierarchy", "signals", "source"];
+const cfg = { dir: null, path: "", layout: {}, fonts: {}, annotate: true };
+
+/// Sizes a pane within its limits now; `cfg.layout` keeps what was asked, so a window made
+/// smaller and then larger again gets it back.
+function applySize(v, px) {
+  const L = LAYOUT[v];
+  const size = Math.round(Math.max(L.min, Math.min(Math.max(L.min, L.max()), px)));
+  document.documentElement.style.setProperty(v, `${size}px`);
+  if (v === "--trace-h") $("trace-panel").classList.add("sized");
+  return size;
+}
+function resetSize(v) {
+  delete cfg.layout[v];
+  document.documentElement.style.removeProperty(v);
+  if (v === "--trace-h") $("trace-panel").classList.remove("sized");
+}
+function applyLayout() { for (const [v, px] of Object.entries(cfg.layout)) applySize(v, px); }
+
+function applyFonts() {
+  const root = document.documentElement.style;
+  for (const p of FONT_PANES) {
+    const f = cfg.fonts[p] || {};
+    if (f.family) root.setProperty(`--font-${p}`, `"${f.family.replace(/"/g, "")}", "JetBrains Mono", "DejaVu Sans Mono", monospace`);
+    else root.removeProperty(`--font-${p}`);
+    if (f.size) root.setProperty(`--size-${p}`, `${f.size}px`); else root.removeProperty(`--size-${p}`);
+  }
+}
+function applyAnnotate() {
+  $("opt-annotate").checked = cfg.annotate;
+  refreshAnnotations();
+}
+
+/// Reads `dir`'s giro.rc and applies it (defaults for what it does not set).
+async function loadSettings(dir) {
+  const rc = await invoke("load_rc", { dir: dir ?? "" }).catch(() => ({ path: "", values: {} }));
+  cfg.dir = dir ?? ""; cfg.path = rc.path;
+  for (const v of Object.keys(LAYOUT)) resetSize(v);
+  cfg.layout = {}; cfg.fonts = {};
+  const val = rc.values;
+  for (const [v, L] of Object.entries(LAYOUT)) { const n = parseInt(val[L.key]); if (n > 0) cfg.layout[v] = n; }
+  for (const p of FONT_PANES) {
+    const size = parseInt(val[`font.${p}.size`]);
+    cfg.fonts[p] = { family: val[`font.${p}`] || "", size: size >= 6 && size <= 72 ? size : null };
+  }
+  cfg.annotate = !/^(off|false|no|0)$/i.test(val["source.values"] ?? "on");
+  applyLayout(); applyFonts();
+  if ($("opt-annotate").checked !== cfg.annotate) applyAnnotate();
+  viewChanged();
+}
+/// Writes changed settings (`null` removes a key) to the working directory's giro.rc.
+async function saveSettings(values) {
+  try { cfg.path = await invoke("save_rc", { dir: cfg.dir ?? "", values }); }
+  catch (e) { status(`Settings not saved: ${e}`); }
+}
+
+// Dragging a pane border.
+document.querySelectorAll(".splitter").forEach((h) => {
+  const v = h.dataset.var, L = LAYOUT[v], horiz = h.classList.contains("col"), dir = Number(h.dataset.dir);
+  h.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    const start = horiz ? e.clientX : e.clientY;
+    const el = $(L.el), size0 = L.w ? el.offsetWidth : el.offsetHeight;
+    let size = size0, frame = 0;
+    h.classList.add("active");
+    document.body.classList.add("resizing", horiz ? "resizing-col" : "resizing-row");
+    const move = (ev) => {
+      size = applySize(v, size0 + dir * ((horiz ? ev.clientX : ev.clientY) - start));
+      cancelAnimationFrame(frame); frame = requestAnimationFrame(drawWaves);
+    };
+    const up = () => {
+      document.removeEventListener("mousemove", move);
+      h.classList.remove("active");
+      document.body.classList.remove("resizing", "resizing-col", "resizing-row");
+      if (size === size0) return;
+      cfg.layout[v] = size;
+      saveSettings({ [L.key]: String(size) });
+      viewChanged();
+    };
+    document.addEventListener("mousemove", move);
+    document.addEventListener("mouseup", up, { once: true });
+  });
+  h.addEventListener("dblclick", (e) => {
+    e.stopPropagation();
+    resetSize(v);
+    saveSettings({ [L.key]: null });
+    viewChanged();
+  });
+});
+window.addEventListener("resize", applyLayout);
+
+$("opt-annotate").onchange = (e) => {
+  cfg.annotate = e.target.checked;
+  saveSettings({ "source.values": cfg.annotate ? "on" : "off" });
+  refreshAnnotations();
+};
+
+let fontsListed = false;
+$("btn-settings").onclick = async () => {
+  for (const tr of $("font-table").querySelectorAll("tbody tr")) {
+    const f = cfg.fonts[tr.dataset.font] || {};
+    tr.querySelector(".ff").value = f.family || "";
+    tr.querySelector(".fs").value = f.size || "";
+  }
+  $("set-annotate").checked = cfg.annotate;
+  $("rc-path").textContent = cfg.path || "giro.rc";
+  $("about").textContent = `giro ${await invoke("app_version")}`;
+  $("settings-dialog").showModal();
+  if (!fontsListed) {
+    fontsListed = true;
+    const f = await invoke("font_families").catch(() => ({ monospace: [], other: [] }));
+    $("font-list").innerHTML = [...f.monospace.map((n) => [n, "fixed width"]), ...f.other.map((n) => [n, ""])]
+      .map(([n, l]) => `<option value="${esc(n)}">${l}</option>`).join("");
+  }
+};
+$("layout-reset").onclick = () => {
+  const values = {};
+  for (const [v, L] of Object.entries(LAYOUT)) { resetSize(v); values[L.key] = null; }
+  saveSettings(values);
+  viewChanged();
+};
+$("settings-dialog").addEventListener("close", () => {
+  if ($("settings-dialog").returnValue !== "ok") return;
+  const values = {};
+  for (const tr of $("font-table").querySelectorAll("tbody tr")) {
+    const p = tr.dataset.font;
+    const family = tr.querySelector(".ff").value.trim();
+    const n = parseInt(tr.querySelector(".fs").value);
+    const size = n >= 6 && n <= 72 ? n : null;
+    cfg.fonts[p] = { family, size };
+    values[`font.${p}`] = family || null;
+    values[`font.${p}.size`] = size ? String(size) : null;
+  }
+  applyFonts();
+  if ($("set-annotate").checked !== cfg.annotate) {
+    cfg.annotate = $("set-annotate").checked;
+    applyAnnotate();
+  }
+  values["source.values"] = cfg.annotate ? "on" : "off";
+  saveSettings(values);
+  drawWaves();
+});
+
 // ---------- start ----------
 (async () => {
   const req = await invoke("startup_args");
+  await loadSettings(req?.cwd ?? "");
   if (req) {
     st.lastReq = { ...req, session: null };
     await openDesign(req);
