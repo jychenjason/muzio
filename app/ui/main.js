@@ -526,6 +526,7 @@ let drag = null; // {payload, x, y, ghost, started}
 
 function startDrag(e, payload) {
   if (e.button !== 0) return;
+  e.preventDefault(); // no text selection while dragging
   drag = { payload, x: e.clientX, y: e.clientY, ghost: null, started: false };
 }
 function zoneAt(x, y) {
