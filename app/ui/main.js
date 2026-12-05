@@ -908,13 +908,18 @@ async function restoreSession(ui) {
 // ---------- Scope Binding Rules ----------
 function ruleRow(r = { wave_scope: "", design_scope: "" }) {
   const tr = document.createElement("tr");
-  tr.innerHTML = `<td><input class="w" value="${esc(r.wave_scope)}" placeholder="blk_tb.u_blk" /></td><td><input class="d" value="${esc(r.design_scope)}" placeholder="tb.u_soc.u_blk" /></td><td><button type="button">✕</button></td>`;
+  tr.innerHTML = `<td><input class="w" list="wave-scopes" value="${esc(r.wave_scope)}" placeholder="blk_tb.u_blk" /></td><td><input class="d" list="design-scopes" value="${esc(r.design_scope)}" placeholder="tb.u_soc.u_blk" /></td><td><button type="button">✕</button></td>`;
   tr.querySelector("button").onclick = () => tr.remove();
   $("rules").querySelector("tbody").appendChild(tr);
 }
 $("btn-bindings").onclick = async () => {
   const [auto, user] = await call("binding_rules");
   $("auto-rules").textContent = auto.length ? `Detected root offset: ${auto.map((r) => `${r.wave_scope} → ${r.design_scope}`).join(", ")}` : "No root offset detected.";
+  const hints = await call("binding_hints");
+  $("wave-tops").textContent = `Waveform top scopes: ${hints.wave_tops.join(", ") || "none"}`;
+  const fill = (id, list) => { $(id).innerHTML = list.slice(0, 5000).map((p) => `<option value="${esc(p)}">`).join(""); };
+  fill("wave-scopes", hints.wave_scopes);
+  fill("design-scopes", hints.design_scopes);
   $("rules").querySelector("tbody").innerHTML = "";
   user.forEach(ruleRow);
   $("bind-dialog").showModal();

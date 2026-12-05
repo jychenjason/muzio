@@ -301,6 +301,13 @@ impl DesignDb {
     pub fn type_info(&self, id: TypeId) -> Option<&TypeInfo> {
         self.types.get(&id)
     }
+    /// Paths of all Instances, generate blocks and packages, sorted.
+    pub fn scope_paths(&self) -> Vec<&str> {
+        let mut v: Vec<&str> = self.scopes.values().map(|s| s.path.as_str()).filter(|p| !p.is_empty()).collect();
+        v.sort_unstable();
+        v
+    }
+
     pub fn scope_by_path(&self, path: &str) -> Option<&Scope> {
         self.scope_by_path.get(path).and_then(|id| self.scopes.get(id))
     }

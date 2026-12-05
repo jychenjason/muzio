@@ -88,8 +88,10 @@
       <h3>Scope Binding Rules</h3>
       <p class="hint">A rule attaches a waveform scope to a design Instance, e.g. a block-level waveform under its Instance in the full design. Longest waveform scope wins; detected root offsets apply after user rules.</p>
       <div id="auto-rules"></div>
+      <div id="wave-tops"></div>
+      <datalist id="wave-scopes"></datalist><datalist id="design-scopes"></datalist>
       <table id="rules"><thead><tr><th>Waveform scope</th><th>Design scope</th><th></th></tr></thead><tbody></tbody></table>
-      <p><button type="button" id="rule-add">Add rule</button>
+      <p id="rule-tools"><button type="button" id="rule-add">Add rule</button>
         <input id="rules-file" placeholder="mapping file (wave_scope design_scope per line)" size="40" />
         <button type="button" id="rules-load">Load file</button></p>
       <menu><button value="cancel">Cancel</button><button value="ok">Apply</button></menu>

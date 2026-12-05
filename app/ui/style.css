@@ -91,7 +91,9 @@ dialog input { display: block; width: 100%; margin-top: 2px; }
 #rules th { text-align: left; color: var(--dim); font-weight: normal; padding: 2px 6px; }
 #rules td { padding: 2px 4px; }
 #rules input { width: 340px; display: inline-block; }
-#auto-rules { color: var(--dim); }
+#auto-rules, #wave-tops { color: var(--dim); }
+#rule-tools { display: flex; gap: 8px; align-items: center; }
+#rule-tools input { flex: 1; }
 .hint { color: var(--dim); max-width: 760px; }
 .hit.vif .k { color: #c792ea; font-style: italic; }
 .hit.vif .pth { font-style: italic; }

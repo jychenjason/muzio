@@ -275,6 +275,25 @@ fn binding_rules(app: State<App>) -> CmdResult<(Vec<ScopeBindingRule>, Vec<Scope
     with(&app, |l| Ok((l.session.binding.auto_rules().to_vec(), l.session.rules.clone())))
 }
 
+#[derive(serde::Serialize)]
+struct BindingHints {
+    /// Outermost scopes of the Waveform File.
+    wave_tops: Vec<String>,
+    wave_scopes: Vec<String>,
+    design_scopes: Vec<String>,
+}
+
+/// Scope names to offer in the Scope Binding Rules dialog.
+#[tauri::command]
+fn binding_hints(app: State<App>) -> CmdResult<BindingHints> {
+    with(&app, |l| {
+        let wave_scopes = l.session.wave.as_ref().map(|w| w.scope_paths()).unwrap_or_default();
+        let wave_tops = wave_scopes.iter().filter(|s| !s.contains('.')).cloned().collect();
+        let design_scopes = l.session.db.scope_paths().into_iter().map(str::to_string).collect();
+        Ok(BindingHints { wave_tops, wave_scopes, design_scopes })
+    })
+}
+
 /// Replaces the user Scope Binding Rules and rebinds.
 #[tauri::command]
 fn set_binding_rules(app: State<App>, rules: Vec<ScopeBindingRule>) -> CmdResult<usize> {
@@ -560,6 +579,7 @@ fn main() {
             wave_stamp,
             file_source,
             binding_rules,
+            binding_hints,
             set_binding_rules,
             load_rules_file,
             signal_by_path,

@@ -48,6 +48,17 @@ impl Waveform {
         self.order.iter().map(String::as_str)
     }
 
+    /// Every scope that holds a variable, at any depth, sorted.
+    pub fn scope_paths(&self) -> Vec<String> {
+        let mut out = std::collections::BTreeSet::new();
+        for p in &self.order {
+            for (i, _) in p.match_indices('.') {
+                out.insert(p[..i].to_string());
+            }
+        }
+        out.into_iter().collect()
+    }
+
     /// Timescale of one time unit, in femtoseconds.
     pub fn timescale_fs(&self) -> u64 {
         use wellen::TimescaleUnit::*;
