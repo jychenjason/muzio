@@ -38,7 +38,7 @@ cd app/src-tauri && cargo build --release      # → target/release/giro
 - `giro-<version>-linux-x86_64.tar.gz`: install for yourself, **without root**:
 
   ```sh
-  tar xzf giro-0.1.0-linux-x86_64.tar.gz && cd giro-0.1.0-linux-x86_64
+  tar xzf giro-0.2.0-linux-x86_64.tar.gz && cd giro-0.2.0-linux-x86_64
   ./install.sh                  # asks for the directory (Enter: ~/.local), shows where files go, asks to confirm
   ./install.sh ~/tools/giro       # the directory given; still confirms
   ./install.sh -y [DIR]         # no questions (scripts): DIR, else ~/.local
@@ -50,7 +50,7 @@ cd app/src-tauri && cargo build --release      # → target/release/giro
   system library is missing (WebKitGTK 4.1 and SQLite must be installed on the machine; on
   Ubuntu desktops they usually are).
 - `giro_<version>_amd64.deb`: for the whole machine, with root:
-  `sudo apt install ./dist/giro_0.1.0_amd64.deb`.
+  `sudo apt install ./dist/giro_0.2.0_amd64.deb`.
 
 The app looks for the indexer in this order: `$GIRO_INDEX`, `giro-index` next to the `giro`
 executable, then `build/indexer/giro-index` of the source tree it was built from.

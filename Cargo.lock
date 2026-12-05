@@ -1099,7 +1099,7 @@ dependencies = [
 
 [[package]]
 name = "giro"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "giro-core",
  "serde",
@@ -1111,7 +1111,7 @@ dependencies = [
 
 [[package]]
 name = "giro-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fst-reader",
  "rusqlite",
