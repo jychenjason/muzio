@@ -1,0 +1,159 @@
+# vl — a Verdi-like RTL and waveform debugger
+
+`vl` opens a SystemVerilog design and the waveform its simulation wrote, and links the two:
+
+- the design hierarchy with a **Virtual Top** above all Tops and packages
+- source code with the current value of each signal printed next to it
+- **Trace Driver** / **Trace Load** through ports, interfaces and virtual interfaces
+- a waveform viewer for **VCD** and **FST**, linked to the source both ways: drag a signal from
+  the source, the Signals list or the hierarchy onto the waveform, or drag a waveform row onto
+  the source to jump to its declaration
+
+It reads waveforms; it does not simulate. FSDB is not read: convert it with `fsdb2vcd`
+([ADR 0002](docs/adr/0002-viewer-not-simulator-no-fsdb.md)). The words used here (Binding,
+Unbound, Session, Marker…) are defined in [GLOSSARY.md](GLOSSARY.md).
+
+## Build
+
+Linux, with:
+
+| Needed | Tested with |
+|---|---|
+| Rust (stable) | 1.100 |
+| C++20 compiler, CMake ≥ 3.20 | GCC 13.3, CMake 3.28 |
+| SQLite 3 headers | `libsqlite3-dev` |
+| WebKitGTK 4.1 (for Tauri) | `libwebkit2gtk-4.1-dev` |
+
+```sh
+# 1. The indexer (C++; fetches slang v12.2 on first configure)
+cmake -S indexer -B build/indexer -DCMAKE_BUILD_TYPE=Release
+cmake --build build/indexer -j
+
+# 2. The app
+cd app/src-tauri && cargo build --release      # → target/release/vl
+```
+
+The app looks for the indexer in this order: `$VL_INDEX`, `vl-index` next to the `vl`
+executable, then `build/indexer/vl-index` of the source tree it was built from.
+
+## Run
+
+From the directory your filelist's paths are relative to:
+
+```sh
+vl -f run.f -top tb_top -wave sim.fst
+```
+
+| Option | |
+|---|---|
+| `-f <filelist>` | the design's files, `+incdir+`, `+define+` (as for a simulator) |
+| `-top <module>` | the Top to elaborate (also `--top`) |
+| `-wave <file>` | VCD or FST (also `--wave`, `-ssf`) |
+| `-vtop <map>` | Scope Binding Rules, one `wave_scope design_scope` per line (`#` comments) |
+| `-session <x.vls>` | reopen a saved Session (design, waveform, rows, cursor, view) |
+
+With no options, **Open…** asks for the same things. The first open of a design runs the
+indexer and caches its Design Database in `~/.cache/vl/`; later opens of the same filelist and
+Top reuse it until a source file changes (the app then marks the design **Stale** and offers to
+re-index).
+
+`VL_EDITOR` sets the command for **Open in editor**, with `{file}` and `{line}`
+(default `code -g {file}:{line}`).
+
+## Use
+
+**Hierarchy and source**
+- Click an Instance to see its source and its Signals; double-click to expand it.
+- Values at the Cursor are printed next to each signal in the source (**Cursor sync**).
+- **Selection sync**: a signal selected in the source or Signals list is selected in the
+  waveform, and the other way round. **Scope sync**: selecting an Instance shows its source.
+
+**Tracing**
+- Select a signal and press **D** (Trace Driver) or **L** (Trace Load), or right-click it.
+- The hit list shows each Final Driver or load with the Port Crossings on the way; writes and
+  reads through a virtual interface are marked *virtual if* and open the class code that does
+  them.
+
+**Waveform**
+
+| | |
+|---|---|
+| add a signal | drag it from the source or Signals list, or double-click it |
+| add an Instance's signals | drag the Instance from the hierarchy |
+| jump to the declaration | drag a row onto the source, or double-click it |
+| Cursor | click |
+| Marker | Shift-click |
+| zoom | Ctrl + wheel, **+** / **−**, **Fit** |
+| pan | Shift + wheel |
+| previous / next change | ← / →, or **◀ edge** / **edge ▶** |
+| find a value | type it in **find value** (in the current radix), Enter |
+| cancel a long search | Esc or **Cancel** |
+| remove rows | select (Ctrl-click for more), Delete |
+| struct fields | click the row's ▸ |
+
+Reading a large file happens in the background: a row being read shows `loading NN%` and the
+rest of the app keeps working.
+
+**Waveform File changes.** When the simulation rewrites the file, `vl` reloads it once the file
+stops changing (checked every 2 s). A view that showed the whole file grows with it. A file
+that cannot be read yet (an FST still being written) keeps the old data on screen.
+
+**Scope Binding Rules.** Waveform variables are matched to design signals by path. A
+simulator's extra root scope (e.g. Verilator's `TOP.`) is detected on its own. For anything
+else, such as a block-level waveform shown under its Instance in the full design, add a rule in
+**Bindings…**: the dialog lists the waveform's top scopes, and both fields complete names.
+Signals without data are shown in italics as **Unbound**.
+
+**Sessions.** **Save session…** writes the open design, waveform, rules, rows, Cursor, Markers
+and view to a `.vls` file; reopen it with `vl -session x.vls`.
+
+## Performance
+
+Measured on a 962 MB FST (ibex, 45 M cycles, 6299 signals):
+
+| | |
+|---|---|
+| open and bind | 0.7 s |
+| source values at the Cursor | 40 ms (worst 70 ms) |
+| one busy signal, whole file in view | 1.4 s, in the background |
+| same, zoomed in | 4 ms |
+| 54 / 200 signals, whole file in view | 2.3 s / 5.1 s, in the background |
+| next edge (previous edge far back) | 3 ms (0.4 s) |
+| a value that never occurs | 2.7 s, in the background |
+| memory | 1.4 GB |
+
+A 425 MB VCD of the same design opens in 0.3 s; VCD signals are read whole when first shown.
+
+## Layout
+
+| | |
+|---|---|
+| `indexer/` | `vl-index`: elaborates the design with [slang](https://github.com/MikePopoloski/slang) and writes the Design Database (SQLite) |
+| `crates/vl-core/` | Design Database access, Binding, tracing, Waveform File reading, the Session |
+| `app/src-tauri/` | the desktop app (Tauri): commands and background jobs |
+| `app/ui/` | the user interface (HTML, canvas, no framework) |
+| `third_party/fst-reader/` | fst-reader 0.17.1 with one fix: a read from a time inside the file also gets the values in effect at that time |
+| `golden/` | designs and simulations the tests run on |
+| `docs/adr/` | why things are the way they are |
+
+## Test
+
+```sh
+cargo test --release -p vl-core
+```
+
+The tests need the indexer built (step 1 above) and the golden waveforms simulated, which uses
+Verilator from the `ghcr.io/vibeic/vibeic-eda` image (Docker):
+
+```sh
+golden/basic/sim.sh; golden/arrays/sim.sh
+golden/ibex/fetch.sh && golden/ibex/sim.sh    # optional: the ibex tests skip without it
+```
+
+## Not done
+
+- Waveform expressions, analog waveforms, and Active Driver (which driver produced the value at
+  the Cursor) are left for a later version.
+- Locals of unnamed blocks and of functions stay Unbound (7 of 6299 signals in ibex).
+- Arrays of more than 4096 elements are not expanded into elements.
+- No installer: run `target/release/vl` from the build.
