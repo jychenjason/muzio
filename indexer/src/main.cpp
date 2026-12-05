@@ -369,8 +369,14 @@ private:
             expand(scopeId, id, name + suffix, path + suffix, kind, dir, t, l, budget);
         };
         auto elements = [&](ConstantRange r, const Type& el) {
-            if (r.width() > budget)
+            if (r.width() > budget) {
+                // Too many to list: the range, from which elements are made when asked for.
+                db.insert("INSERT OR IGNORE INTO lazy_arrays(signal_id,lo,hi,elem_type,elem_width,elem_type_id) "
+                          "VALUES(?,?,?,?,?,?)",
+                          {parent, (int64_t)r.lower(), (int64_t)r.upper(), typeName(el),
+                           (int64_t)el.getBitWidth(), typeId(el)});
                 return;
+            }
             for (int32_t i = r.lower(); i <= r.upper(); i++)
                 child("[" + std::to_string(i) + "]", el);
         };

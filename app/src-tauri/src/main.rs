@@ -321,6 +321,12 @@ fn signal_by_path(app: State<App>, path: String) -> CmdResult<Option<i64>> {
     with(&app, |l| Ok(l.session.db.signal_by_path(&path).map(|g| g.id)))
 }
 
+/// Signals by path, `None` for paths not in the design (elements of large arrays are made here).
+#[tauri::command]
+fn signals_by_path(app: State<App>, paths: Vec<String>) -> CmdResult<Vec<Option<i64>>> {
+    with(&app, |l| Ok(paths.iter().map(|p| l.session.db.signal_by_path(p).map(|g| g.id)).collect()))
+}
+
 /// Writes a Session file. `state` is the UI's state; the open request is added here, with the
 /// working directory made relative to the Session file when possible.
 #[tauri::command]
@@ -609,6 +615,7 @@ fn main() {
             set_binding_rules,
             load_rules_file,
             signal_by_path,
+            signals_by_path,
             save_session,
             open_external
         ])

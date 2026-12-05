@@ -109,3 +109,28 @@ fn vcd_array_elements_and_one_bit_vectors_bind_like_fst() {
         assert_eq!(vcd.values_at(&all, t, Radix::Hex), fst.values_at(&all, t, Radix::Hex), "at {t}");
     }
 }
+
+/// An array too large to list its elements in the Design Database: an element is a Signal when
+/// asked for by path, and binds to its waveform variable.
+#[test]
+fn elements_of_a_large_array_are_made_when_asked_for() {
+    for ext in ["fst", "vcd"] {
+        let mut s = arrays(ext);
+        let big = s.db.signal_by_path("tb_top.big").unwrap();
+        assert_eq!(big.lazy_range, Some((0, 4999)));
+        assert!(big.elements.is_empty());
+        let big_id = big.id;
+        assert!(s.db.signal_by_path("tb_top.big[5000]").is_none());
+        let el = s.db.signal_by_path("tb_top.big[4321]").unwrap();
+        let (id, width, parent) = (el.id, el.width, el.parent);
+        assert_eq!((width, parent), (8, Some(big_id)));
+        // The same element each time, by path or by id.
+        assert_eq!(s.db.signal_by_path("tb_top.big[4321]").unwrap().id, id);
+        assert_eq!(s.db.signal(id).unwrap().path, "tb_top.big[4321]");
+        assert!(s.binding.wave_path(id).is_some(), "{ext}: big[4321] unbound");
+        assert_eq!(s.values_at(&[id], 5, Radix::Hex), vec![Some("e1".into())], "{ext}");
+        assert_eq!(s.values_at(&[id], 25, Radix::Hex), vec![Some("7e".into())], "{ext}");
+        // Tracing an element finds the array's drivers.
+        assert!(!vl_core::trace::trace(&s.db, id, vl_core::trace::Role::Driver).is_empty());
+    }
+}

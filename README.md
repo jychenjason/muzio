@@ -80,6 +80,7 @@ re-index).
 |---|---|
 | add a signal | drag it from the source or Signals list, or double-click it |
 | add an Instance's signals | drag the Instance from the hierarchy |
+| elements of a large array | add the array: it asks for an index or a range `a:b` (arrays of more than 4096 elements) |
 | jump to the declaration | drag a row onto the source, or double-click it |
 | Cursor | click |
 | Marker | Shift-click |
@@ -155,5 +156,4 @@ golden/ibex/fetch.sh && golden/ibex/sim.sh    # optional: the ibex tests skip wi
 
 - Waveform expressions, analog waveforms, and Active Driver (which driver produced the value at
   the Cursor) are left for a later version.
-- Arrays of more than 4096 elements are not expanded into elements.
 - No installer: run `target/release/vl` from the build.

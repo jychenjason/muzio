@@ -39,6 +39,8 @@ pub struct SignalRow {
     pub width: u32,
     pub bound: bool,
     pub elements: Vec<SignalId>,
+    /// A large array whose elements are made when asked for: their index range.
+    pub lazy_range: Option<(i64, i64)>,
     pub is_struct: bool,
 }
 
@@ -284,6 +286,7 @@ impl Session {
             width: g.width,
             bound: self.binding.wave_path(id).is_some(),
             elements: g.elements.clone(),
+            lazy_range: g.lazy_range,
             is_struct,
         })
     }

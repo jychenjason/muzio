@@ -135,7 +135,7 @@ function renderSignals(signals, node) {
   }
   for (const g of signals) {
     const el = document.createElement("div");
-    el.className = "sigrow" + (g.bound || g.elements.length ? "" : " unbound") + (g.id === st.selected ? " selected" : "");
+    el.className = "sigrow" + (g.bound || g.elements.length || g.lazy_range ? "" : " unbound") + (g.id === st.selected ? " selected" : "");
     el.dataset.signal = g.id;
     el.innerHTML = `<span class="dir">${esc(g.direction || (g.kind === "parameter" ? "param" : ""))}</span><span class="nm">${esc(g.name)}</span><span class="ty">${esc(g.ty)}</span>`;
     el.title = g.bound ? g.path : `${g.path} (Unbound: not in the Waveform File)`;
@@ -366,6 +366,8 @@ async function addSignals(ids, { fetch = true } = {}) {
     const row = await call("signal_row", { signal: id });
     if (!row) return;
     if (row.elements.length && !row.bound) { for (const e of row.elements) await push(e); return; }
+    // An array too large to list its elements: the user picks which.
+    if (row.lazy_range && !row.bound) { for (const e of await pickElements(row)) await push(e); return; }
     const t = { key: `t${++nextTrackKey}`, row, track: { changes: [], wave_path: null }, expanded: false, fields: null, value: null, loading: null };
     st.tracks.push(t);
     added.push(t);
@@ -381,6 +383,28 @@ async function addSignals(ids, { fetch = true } = {}) {
   return added;
 }
 const addSignal = (id) => addSignals([id]);
+
+/// Asks which elements of a large array to add ("lo:hi" or one index); at most 1024 at a time.
+const MAX_PICK = 1024;
+async function pickElements(row) {
+  const [lo, hi] = row.lazy_range;
+  $("range-title").textContent = `Elements of ${row.path}`;
+  $("range-hint").textContent = `${hi - lo + 1} elements, [${lo}:${hi}]. Give one index or a range a:b (at most ${MAX_PICK}).`;
+  $("range-input").value = `${lo}:${Math.min(hi, lo + 15)}`;
+  const dlg = $("range-dialog");
+  dlg.showModal();
+  await new Promise((done) => dlg.addEventListener("close", done, { once: true }));
+  if (dlg.returnValue !== "ok") return [];
+  const m = $("range-input").value.trim().match(/^(-?\d+)(?:\s*:\s*(-?\d+))?$/);
+  if (!m) { status(`Not an index or a range: ${$("range-input").value}`); return []; }
+  let a = Number(m[1]), b = m[2] === undefined ? a : Number(m[2]);
+  if (a > b) [a, b] = [b, a];
+  a = Math.max(a, lo); b = Math.min(b, hi, a + MAX_PICK - 1);
+  if (a > b) { status(`Outside [${lo}:${hi}]`); return []; }
+  const paths = [];
+  for (let i = a; i <= b; i++) paths.push(`${row.path}[${i}]`);
+  return (await call("signals_by_path", { paths })).filter((id) => id != null);
+}
 
 /// The window the waveform shows, at its pixel resolution; tracks are fetched for it.
 function viewReq() {
@@ -788,7 +812,8 @@ dropZone($("wave-pane"), "signal", (p) => (p.scope != null ? addScopeSignals(p.s
 /// together.
 async function addScopeSignals(scope) {
   const kids = await call("children", { scope });
-  const ids = kids.signals.filter((g) => g.kind !== "parameter").map((g) => g.id);
+  // Not parameters, nor large arrays (which would ask for their elements).
+  const ids = kids.signals.filter((g) => g.kind !== "parameter" && !(g.lazy_range && !g.bound)).map((g) => g.id);
   if (!ids.length) { status("No signals in this scope"); return; }
   await addSignals(ids);
 }

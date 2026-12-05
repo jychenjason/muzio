@@ -49,7 +49,26 @@ pub struct Signal {
     pub type_id: Option<TypeId>,
     pub loc: Option<Loc>,
     pub elements: Vec<SignalId>,
+    /// An unpacked array too large to list its elements: their index range (`lo`, `hi`). An
+    /// element is made when asked for ([`DesignDb::signal_by_path`] of `x[i]`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lazy_range: Option<(i64, i64)>,
 }
+
+/// Element type of a lazy array (see [`Signal::lazy_range`]).
+#[derive(Debug, Clone)]
+struct LazyArray {
+    lo: i64,
+    hi: i64,
+    ty: String,
+    width: u32,
+    type_id: Option<TypeId>,
+}
+
+/// Ids of elements made on demand: a flag, the array's id (below 2^24) and the element's offset in
+/// its range (below 2^28). They stay below 2^53, so the UI's numbers hold them exactly.
+const LAZY_ID: i64 = 1 << 52;
+const LAZY_OFFSET_BITS: u32 = 28;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TypeMember {
@@ -113,6 +132,10 @@ pub struct DesignDb {
     edges: Vec<PortEdge>,
     edges_by_outer: HashMap<SignalId, Vec<usize>>,
     edges_by_inner: HashMap<SignalId, Vec<usize>>,
+    lazy: HashMap<SignalId, LazyArray>,
+    /// Elements of lazy arrays made so far. They are never removed, so references to them live as
+    /// long as the database (they are leaked: few are ever made).
+    made: std::sync::Mutex<HashMap<SignalId, &'static Signal>>,
 }
 
 fn loc(files: &HashMap<i64, String>, file: Option<i64>, line: Option<i64>, col: Option<i64>) -> Option<Loc> {
@@ -191,6 +214,7 @@ impl DesignDb {
                 type_id: r.get(9)?,
                 loc: loc(&files_by_id, r.get(10)?, r.get(11)?, r.get(12)?),
                 elements: vec![],
+                lazy_range: None,
             })
         })? {
             let s = r?;
@@ -273,7 +297,20 @@ impl DesignDb {
 
         let scope_by_path = scopes.values().map(|s| (s.path.clone(), s.id)).collect();
         let signal_by_path = signals.values().map(|s| (s.path.clone(), s.id)).collect();
+        let mut lazy = HashMap::new();
+        for r in c.prepare("SELECT signal_id,lo,hi,elem_type,elem_width,elem_type_id FROM lazy_arrays")?.query_map([], |r| {
+            Ok((r.get::<_, i64>(0)?, LazyArray { lo: r.get(1)?, hi: r.get(2)?, ty: r.get(3)?, width: r.get::<_, i64>(4)? as u32, type_id: r.get(5)? }))
+        })? {
+            let (id, a) = r?;
+            if let Some(g) = signals.get_mut(&id) {
+                g.lazy_range = Some((a.lo, a.hi));
+            }
+            lazy.insert(id, a);
+        }
+
         Ok(Self {
+            lazy,
+            made: Default::default(),
             scopes,
             signals,
             types,
@@ -296,7 +333,54 @@ impl DesignDb {
         self.scopes.get(&id)
     }
     pub fn signal(&self, id: SignalId) -> Option<&Signal> {
-        self.signals.get(&id)
+        if let Some(g) = self.signals.get(&id) {
+            return Some(g);
+        }
+        if id & LAZY_ID == 0 {
+            return None;
+        }
+        let array = (id & !LAZY_ID) >> LAZY_OFFSET_BITS;
+        let a = self.lazy.get(&array)?;
+        self.element(array, a.lo + (id & ((1 << LAZY_OFFSET_BITS) - 1)))
+    }
+
+    /// Element `i` of the lazy array `array`, made now if it was not.
+    fn element(&self, array: SignalId, i: i64) -> Option<&Signal> {
+        let a = self.lazy.get(&array)?;
+        if i < a.lo || i > a.hi || array >= 1 << 24 || i - a.lo >= 1 << LAZY_OFFSET_BITS {
+            return None;
+        }
+        let id = LAZY_ID | (array << LAZY_OFFSET_BITS) | (i - a.lo);
+        let mut made = self.made.lock().unwrap();
+        if let Some(g) = made.get(&id) {
+            return Some(*g);
+        }
+        let parent = self.signals.get(&array)?;
+        let g: &'static Signal = Box::leak(Box::new(Signal {
+            id,
+            scope: parent.scope,
+            parent: Some(array),
+            name: format!("{}[{i}]", parent.name),
+            path: format!("{}[{i}]", parent.path),
+            kind: parent.kind.clone(),
+            direction: parent.direction.clone(),
+            ty: a.ty.clone(),
+            width: a.width,
+            type_id: a.type_id,
+            loc: parent.loc.clone(),
+            elements: vec![],
+            lazy_range: None,
+        }));
+        made.insert(id, g);
+        Some(g)
+    }
+
+    /// `x[i]` of a lazy array `x`.
+    fn lazy_element(&self, path: &str) -> Option<&Signal> {
+        let (base, index) = path.strip_suffix(']')?.rsplit_once('[')?;
+        let i: i64 = index.parse().ok()?;
+        let array = *self.signal_by_path.get(base)?;
+        self.element(array, i)
     }
     pub fn type_info(&self, id: TypeId) -> Option<&TypeInfo> {
         self.types.get(&id)
@@ -335,8 +419,14 @@ impl DesignDb {
         if let Some(id) = self.signal_by_path.get(path) {
             return self.signals.get(id);
         }
+        if let Some(g) = self.lazy_element(path) {
+            return Some(g);
+        }
         let canonical = self.resolve_alias(path)?;
-        self.signal_by_path.get(&canonical).and_then(|id| self.signals.get(id))
+        match self.signal_by_path.get(&canonical) {
+            Some(id) => self.signals.get(id),
+            None => self.lazy_element(&canonical),
+        }
     }
 
     /// Rewrites the longest interface-port prefix of `path` to the interface Instance it connects to.

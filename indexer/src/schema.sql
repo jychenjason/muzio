@@ -14,6 +14,13 @@ CREATE TABLE scopes (
   file INTEGER REFERENCES files(id), line INTEGER, col INTEGER,
   target_path TEXT             -- interface_port: the interface Instance it connects to
 );
+-- Unpacked arrays too large to list their elements as signals: the index range and element type.
+CREATE TABLE lazy_arrays (
+  signal_id INTEGER PRIMARY KEY REFERENCES signals(id),
+  lo INTEGER NOT NULL, hi INTEGER NOT NULL,
+  elem_type TEXT NOT NULL, elem_width INTEGER NOT NULL,
+  elem_type_id INTEGER REFERENCES types(id)
+);
 CREATE TABLE types (id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL); -- kind: enum | struct
 CREATE TABLE type_members (
   type_id INTEGER NOT NULL REFERENCES types(id),
