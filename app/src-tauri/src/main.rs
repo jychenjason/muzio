@@ -305,6 +305,17 @@ fn scope_source(app: State<App>, scope: i64) -> CmdResult<SourceView> {
     })
 }
 
+/// Text of a design source file (e.g. class code reached by a Virtual Interface trace hit).
+#[tauri::command]
+fn file_source(app: State<App>, file: String) -> CmdResult<String> {
+    with(&app, |l| {
+        if !l.session.db.has_file(&file) {
+            return Err(format!("{file} is not a source file of the design"));
+        }
+        std::fs::read_to_string(&file).map_err(err)
+    })
+}
+
 #[tauri::command]
 fn annotations(app: State<App>, scope: i64, time: u64, radix: Radix) -> CmdResult<Vec<Annotation>> {
     with(&app, |l| Ok(l.session.annotations(scope, time, radix)))
@@ -418,6 +429,7 @@ fn main() {
             diagnostics,
             trace,
             wave_stamp,
+            file_source,
             binding_rules,
             set_binding_rules,
             load_rules_file,

@@ -93,3 +93,5 @@ dialog input { display: block; width: 100%; margin-top: 2px; }
 #rules input { width: 340px; display: inline-block; }
 #auto-rules { color: var(--dim); }
 .hint { color: var(--dim); max-width: 760px; }
+.hit.vif .k { color: #c792ea; font-style: italic; }
+.hit.vif .pth { font-style: italic; }

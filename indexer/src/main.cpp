@@ -8,6 +8,7 @@
 #include <string>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "slang/ast/ASTVisitor.h"
@@ -187,6 +188,8 @@ public:
 
     // Every indexed Signal: by Hierarchical Path, and the slang symbol behind each declared one.
     std::unordered_map<std::string, int64_t> signalIds;
+    // Paths of the Instances of each interface definition, and of every indexed scope.
+    std::unordered_map<std::string, std::vector<std::string>> ifaceInstances;
     std::vector<std::pair<const ValueSymbol*, int64_t>> valueSignals;
 
 private:
@@ -208,6 +211,8 @@ private:
         auto l = loc(sym.location);
         Loc d = def ? loc(def->location) : Loc{};
         auto path = hierPath(sym);
+        if (def && std::string_view(kind) == "interface")
+            ifaceInstances[std::string(def->name)].push_back(path);
         // Entries of a generate-for array have no name of their own; use `name[index]` from the path.
         std::string name = sym.name.empty() ? lastSegment(path) : std::string(sym.name);
         return db.insert(
@@ -424,6 +429,11 @@ public:
         Visitor v(*this);
         for (auto inst : root.topInstances)
             inst->visit(v);
+        // Classes in packages hold most Virtual Interface accesses of a class-based testbench.
+        for (auto pkg : root.getCompilation().getPackages())
+            if (pkg->name != "std")
+                pkg->visit(v);
+        resolveVirtual();
     }
 
 private:
@@ -432,6 +442,58 @@ private:
     std::set<Pos> lhs;                         // positions of references that are assigned
     std::vector<std::pair<Pos, size_t>> conns; // port connection expressions: start, end offset
     std::set<std::tuple<int64_t, std::string, Pos>> seen;
+
+    // An access through a Virtual Interface: the interface definition, the member path inside
+    // it (`valid`, `cb.data` read as `data`), drive or load, and where.
+    struct VirtualAccess {
+        std::string def, member;
+        const char* role;
+        SourceLocation at;
+    };
+    std::vector<VirtualAccess> virtualAccesses;
+
+    // The Instance a handle points to is chosen at run time: an access is a possible one for
+    // the member of every Instance of the interface.
+    void resolveVirtual() {
+        for (auto& a : virtualAccesses) {
+            auto it = idx.ifaceInstances.find(a.def);
+            if (it == idx.ifaceInstances.end())
+                continue;
+            for (auto& inst : it->second)
+                if (auto s = idx.signalIds.find(inst + "." + a.member); s != idx.signalIds.end())
+                    site(s->second, a.role, "vif", a.at);
+        }
+    }
+
+    // `vif.x`, `vif.cb.x`: a member access whose base is a Virtual Interface handle (slang binds
+    // `x` in a stand-in Instance of the handle's interface, which is not in the hierarchy).
+    bool virtualMember(const MemberAccessExpression& e, const char* role) {
+        std::vector<const Symbol*> chain;
+        const Expression* x = &e;
+        while (x->kind == ExpressionKind::MemberAccess) {
+            auto& m = x->as<MemberAccessExpression>();
+            chain.push_back(&m.member);
+            x = &m.value();
+        }
+        auto& type = x->type->getCanonicalType();
+        if (type.kind != SymbolKind::VirtualInterfaceType)
+            return false;
+        auto& vit = type.as<VirtualInterfaceType>();
+        std::string member;
+        if (chain.front()->kind == SymbolKind::ClockVar) {
+            // A clocking block variable stands for the interface signal of its name.
+            member = chain.front()->name;
+        }
+        else {
+            for (auto it = chain.rbegin(); it != chain.rend(); ++it)
+                member += (member.empty() ? "" : ".") + std::string((*it)->name);
+        }
+        lhs.insert(posOf(e.sourceRange.start()));
+        virtualAccesses.push_back({std::string(vit.iface.getDefinition().name), member, role,
+                                   e.sourceRange.start()});
+        return true;
+    }
+
 
     void site(int64_t sig, const char* role, const char* kind, SourceLocation at) {
         if (!seen.emplace(sig, role, posOf(at)).second)
@@ -488,6 +550,10 @@ private:
                 else e.value().visit(*this);
             }
             void handle(const RangeSelectExpression& e) { e.value().visit(*this); }
+            void handle(const MemberAccessExpression& e) {
+                if (!t.virtualMember(e, "drive"))
+                    visitDefault(e);
+            }
             void add(const Expression& e) {
                 auto at = e.sourceRange.start();
                 t.lhs.insert(posOf(at));
@@ -572,6 +638,17 @@ private:
             visitDefault(a);
         }
         void handle(const VariableSymbol& v) { initializer(v, "initializer"); }
+        // A clocking block output writes its signal (through `cb.x <= ...`, a drive of its own);
+        // an input samples it.
+        void handle(const ClockVarSymbol& v) {
+            if (v.direction == ArgumentDirection::Out)
+                return;
+            if (auto init = v.getInitializer()) {
+                auto saved = std::exchange(ctx, "clocking");
+                init->visit(*this);
+                ctx = saved;
+            }
+        }
         void handle(const NetSymbol& n) { initializer(n, "assign"); }
         void initializer(const ValueSymbol& v, const char* kind) {
             if (auto init = v.getInitializer()) {
@@ -584,6 +661,13 @@ private:
         }
         void handle(const NamedValueExpression& e) { t.reference(e, ctx); }
         void handle(const HierarchicalValueExpression& e) { t.reference(e, ctx); }
+        void handle(const MemberAccessExpression& e) {
+            // Already recorded as a drive when it is an assignment's target.
+            if (t.lhs.count(posOf(e.sourceRange.start())))
+                return;
+            if (!t.virtualMember(e, "load"))
+                visitDefault(e);
+        }
         void handle(const ElementSelectExpression& e) {
             if (t.signalOf(e) && e.value().kind != ExpressionKind::ElementSelect) {
                 t.reference(e, ctx);

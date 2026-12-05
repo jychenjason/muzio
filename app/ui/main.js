@@ -170,7 +170,7 @@ async function collectNames(scopeId) {
 
 async function refreshAnnotations(render = true) {
   st.ann = new Map();
-  if (!st.source || !st.info || !st.info.wave) return;
+  if (!st.source || st.source.instance == null || !st.info || !st.info.wave) return;
   const list = await call("annotations", { scope: st.source.instance, time: Math.round(st.cursor), radix: st.radix });
   for (const a of list) st.ann.set(a.name, a.text);
   if (render) renderSource(true);
@@ -617,12 +617,17 @@ async function runTrace(signalId, role) {
   $("trace-title").textContent = `${what} of ${row?.path ?? signalId}  (${hits.length})`;
   const list = $("trace-list");
   list.innerHTML = "";
-  if (!hits.length) list.innerHTML = `<div class="hit" style="color:var(--dim)">No ${what.toLowerCase()} found${role === "driver" ? " (driven only from outside the design, e.g. a class or virtual interface?)" : ""}.</div>`;
+  if (!hits.length) list.innerHTML = `<div class="hit" style="color:var(--dim)">No ${what.toLowerCase()} found${role === "driver" ? " (driven only from outside the indexed design?)" : ""}.</div>`;
   hits.forEach((h, i) => {
     const el = document.createElement("div");
     el.className = "hit";
     const file = h.loc.file.split("/").pop();
-    el.innerHTML = `<span class="k">${esc(h.kind)}</span><span class="at" title="${esc(h.loc.file)}">${esc(file)}:${h.loc.line}</span>` +
+    const vif = h.kind === "vif";
+    if (vif) {
+      el.classList.add("vif");
+      el.title = `Through a virtual interface handle: possible for every Instance of the interface (the handle is bound at run time). ${h.path}`;
+    }
+    el.innerHTML = `<span class="k">${vif ? "virtual if" : esc(h.kind)}</span><span class="at" title="${esc(h.loc.file)}">${esc(file)}:${h.loc.line}</span>` +
       `<span class="tx">${esc(h.text)}</span>` +
       (h.via.length ? `<span class="via" title="ports crossed">⇄${h.via.length}</span>` : "") +
       `<span class="pth">${esc(h.path)}</span>`;
@@ -639,13 +644,25 @@ async function runTrace(signalId, role) {
       list.querySelectorAll(".hit.active").forEach((x) => x.classList.remove("active"));
       el.classList.add("active");
       vias.hidden = !h.via.length ? true : !vias.hidden;
-      jumpToSite(h.signal, h.loc.line);
+      if (vif) showFile(h.loc.file, h.loc.line, h.signal); else jumpToSite(h.signal, h.loc.line);
     };
     list.append(el, vias);
     if (hits.length === 1 && i === 0) el.click();
   });
   $("trace-panel").hidden = false;
   status(`${what}: ${hits.length}`);
+}
+
+/// Shows a source file outside any Instance (class code), read-only and without Annotations.
+async function showFile(file, line, signalId) {
+  const text = await call("file_source", { file });
+  st.source = { file, text, scope_path: file, instance: null, line };
+  st.names = new Map();
+  st.ann = new Map();
+  $("source-title").textContent = `${file}  (class code; not traced)`;
+  renderSource();
+  scrollToLine(line);
+  if (signalId != null) selectSignal(signalId, "rtl");
 }
 
 /// Shows the source line of a site, in the Instance of the Signal named there.

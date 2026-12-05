@@ -72,6 +72,10 @@ _Avoid_: source, origin
 One step of a trace through a port connection into a parent or child Instance, kept so the path from the traced Signal to the Final Driver or load can be shown.
 _Avoid_: hop, via
 
+**Virtual Interface Access**:
+A read or write of an interface Signal from class code through a `virtual` interface handle. The handle is bound to an Instance only at run time, so a trace lists the access for that Signal in every Instance of the interface, marked as possible; the class code itself is not traced further.
+_Avoid_: vif driver (it may be a load), testbench driver
+
 **Active Driver**:
 The one driver of a Signal that produced its value at a given time.
 _Avoid_: current driver

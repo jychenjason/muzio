@@ -348,6 +348,11 @@ impl DesignDb {
     }
 
     /// Source files whose content changed since the database was built (the database is Stale if non-empty).
+    /// Whether `path` is one of the design's source files.
+    pub fn has_file(&self, path: &str) -> bool {
+        self.files.iter().any(|(p, _)| p == path)
+    }
+
     pub fn stale_files(&self) -> Vec<String> {
         self.files
             .iter()
