@@ -40,5 +40,23 @@ CREATE TABLE diagnostics (
   severity TEXT NOT NULL, message TEXT NOT NULL,
   file INTEGER REFERENCES files(id), line INTEGER, col INTEGER
 );
+-- Where a Signal is driven or read. A port crossing is a port edge, never a site.
+CREATE TABLE sites (
+  signal_id INTEGER NOT NULL REFERENCES signals(id),
+  role TEXT NOT NULL,          -- drive | load
+  kind TEXT NOT NULL,          -- assign | always_ff | always_comb | always | initial | initializer | ...
+  file INTEGER REFERENCES files(id), line INTEGER, col INTEGER
+);
+-- A port connection: the outer Signal (in the parent's connection expression) and the port's
+-- internal Signal in the child Instance.
+CREATE TABLE port_edges (
+  outer_id INTEGER NOT NULL REFERENCES signals(id),
+  inner_id INTEGER NOT NULL REFERENCES signals(id),
+  dir TEXT NOT NULL,           -- in | out | inout | ref
+  file INTEGER REFERENCES files(id), line INTEGER, col INTEGER
+);
+CREATE INDEX sites_signal ON sites(signal_id);
+CREATE INDEX port_edges_outer ON port_edges(outer_id);
+CREATE INDEX port_edges_inner ON port_edges(inner_id);
 CREATE INDEX scopes_parent ON scopes(parent_id);
 CREATE INDEX signals_scope ON signals(scope_id);

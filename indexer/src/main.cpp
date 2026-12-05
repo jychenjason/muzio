@@ -6,9 +6,16 @@
 #include <sqlite3.h>
 #include <sstream>
 #include <string>
+#include <set>
 #include <unordered_map>
+#include <vector>
 
+#include "slang/ast/ASTVisitor.h"
 #include "slang/ast/Compilation.h"
+#include "slang/ast/expressions/AssignmentExpressions.h"
+#include "slang/ast/expressions/MiscExpressions.h"
+#include "slang/ast/expressions/SelectExpressions.h"
+#include "slang/ast/symbols/ValueSymbol.h"
 #include "slang/ast/Symbol.h"
 #include "slang/ast/symbols/BlockSymbols.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
@@ -155,6 +162,10 @@ public:
         return id;
     }
 
+    // Every indexed Signal: by Hierarchical Path, and the slang symbol behind each declared one.
+    std::unordered_map<std::string, int64_t> signalIds;
+    std::vector<std::pair<const ValueSymbol*, int64_t>> valueSignals;
+
 private:
     Db& db;
     const SourceManager& sm;
@@ -257,6 +268,7 @@ private:
         auto path = v.getHierarchicalPath();
         int64_t sid = insertSignal(scopeId, std::nullopt, std::string(v.name), path, kind, dir,
                                    type, l);
+        valueSignals.emplace_back(&v, sid);
 
         // Expand fixed-size unpacked arrays into element rows, as simulators dump them that way.
         auto& ct = type.getCanonicalType();
@@ -274,12 +286,17 @@ private:
 
     int64_t insertSignal(int64_t scopeId, Db::Val parent, std::string name, std::string path,
                          const char* kind, const char* dir, const Type& type, const Loc& l) {
-        return db.insert(
+        if (auto it = signalIds.find(path); it != signalIds.end())
+            return it->second;
+        auto key = path;
+        int64_t id = db.insert(
             "INSERT OR IGNORE INTO signals(scope_id,parent_signal_id,name,path,kind,direction,type,"
             "width,type_id,file,line,col) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             {scopeId, parent, std::move(name), std::move(path), std::string(kind),
              dir ? Db::Val(std::string(dir)) : std::nullopt, type.toString(),
              (int64_t)type.getBitWidth(), typeId(type), l.file, l.line, l.col});
+        signalIds.emplace(std::move(key), id);
+        return id;
     }
 
     // Registers enum and packed struct types so the waveform can show names and fields.
@@ -320,6 +337,216 @@ private:
     }
 };
 
+
+// ---------------------------------------------------------------------------------------------
+// Trace data: where each Signal is driven or read (sites), and how ports connect Signals across
+// Instances (port edges). The app follows port edges to reach the final drivers / loads.
+// ---------------------------------------------------------------------------------------------
+// A source position as (buffer, offset), to match references against drivers and connections.
+using Pos = std::pair<uint32_t, size_t>;
+Pos posOf(SourceLocation l) { return {l.buffer().getId(), l.offset()}; }
+
+const char* procKind(ProceduralBlockKind k) {
+    switch (k) {
+        case ProceduralBlockKind::Initial: return "initial";
+        case ProceduralBlockKind::Final: return "final";
+        case ProceduralBlockKind::Always: return "always";
+        case ProceduralBlockKind::AlwaysComb: return "always_comb";
+        case ProceduralBlockKind::AlwaysLatch: return "always_latch";
+        case ProceduralBlockKind::AlwaysFF: return "always_ff";
+    }
+    return "always";
+}
+
+// The Signal a value reference names, seen through modport ports.
+const ValueSymbol* resolveValue(const Symbol* sym) {
+    while (sym && sym->kind == SymbolKind::ModportPort)
+        sym = sym->as<ModportPortSymbol>().internalSymbol;
+    return sym && ValueSymbol::isKind(sym->kind) ? &sym->as<ValueSymbol>() : nullptr;
+}
+
+class TraceIndexer {
+public:
+    TraceIndexer(Db& db, Indexer& idx) : db(db), idx(idx) {}
+
+    // Every assignment's left-hand side is a drive site (slang's DriverTracker merges the
+    // assignments of one procedure and tracks cached instance bodies once, which a trace
+    // that lists each assignment of each Instance cannot use).
+    void run(const RootSymbol& root) {
+        Visitor v(*this);
+        for (auto inst : root.topInstances)
+            inst->visit(v);
+    }
+
+private:
+    Db& db;
+    Indexer& idx;
+    std::set<Pos> lhs;                         // positions of references that are assigned
+    std::vector<std::pair<Pos, size_t>> conns; // port connection expressions: start, end offset
+    std::set<std::tuple<int64_t, std::string, Pos>> seen;
+
+    void site(int64_t sig, const char* role, const char* kind, SourceLocation at) {
+        if (!seen.emplace(sig, role, posOf(at)).second)
+            return;
+        auto l = idx.loc(at);
+        db.insert("INSERT INTO sites(signal_id,role,kind,file,line,col) VALUES(?,?,?,?,?,?)",
+                  {sig, std::string(role), std::string(kind), l.file, l.line, l.col});
+    }
+
+    // Signal named by a value expression: `x`, `a.b.x`, or `arr[3]` with a constant index.
+    std::optional<int64_t> signalOf(const Expression& e) {
+        const Expression* base = &e;
+        std::string suffix;
+        if (e.kind == ExpressionKind::ElementSelect) {
+            auto& sel = e.as<ElementSelectExpression>();
+            base = &sel.value();
+            auto c = sel.selector().getConstant();
+            if (c && c->isInteger() && base->type->isUnpackedArray()) {
+                if (auto n = c->integer().as<int64_t>())
+                    suffix = "[" + std::to_string(*n) + "]";
+            }
+        }
+        if (base->kind != ExpressionKind::NamedValue && base->kind != ExpressionKind::HierarchicalValue)
+            return std::nullopt;
+        auto sym = resolveValue(&base->as<ValueExpressionBase>().symbol);
+        if (!sym)
+            return std::nullopt;
+        auto path = sym->getHierarchicalPath();
+        if (!suffix.empty())
+            if (auto it = idx.signalIds.find(path + suffix); it != idx.signalIds.end())
+                return it->second;
+        if (auto it = idx.signalIds.find(path); it != idx.signalIds.end())
+            return it->second;
+        return std::nullopt;
+    }
+
+    bool inConnection(Pos p) const {
+        for (auto& [start, end] : conns)
+            if (start.first == p.first && start.second <= p.second && p.second < end)
+                return true;
+        return false;
+    }
+
+    // The Signals written by an assignment's left-hand side (`x`, `x[3]`, `{a, b}`, `s.f`).
+    void assigned(const Expression& left, const char* ctx) {
+        struct Lhs : ASTVisitor<Lhs, VisitFlags::Expressions> {
+            TraceIndexer& t;
+            const char* ctx;
+            Lhs(TraceIndexer& t, const char* ctx) : t(t), ctx(ctx) {}
+            void handle(const NamedValueExpression& e) { add(e); }
+            void handle(const HierarchicalValueExpression& e) { add(e); }
+            void handle(const ElementSelectExpression& e) {
+                if (t.signalOf(e)) add(e);
+                else e.value().visit(*this);
+            }
+            void handle(const RangeSelectExpression& e) { e.value().visit(*this); }
+            void add(const Expression& e) {
+                auto at = e.sourceRange.start();
+                t.lhs.insert(posOf(at));
+                if (auto sig = t.signalOf(e))
+                    t.site(*sig, "drive", ctx, at);
+            }
+        } v(*this, ctx);
+        left.visit(v);
+    }
+
+    void reference(const Expression& e, const char* ctx) {
+        auto p = posOf(e.sourceRange.start());
+        if (lhs.count(p) || inConnection(p))
+            return;
+        if (auto sig = signalOf(e))
+            site(*sig, "load", ctx, e.sourceRange.start());
+    }
+
+    // Every Signal referenced inside a port connection expression.
+    struct Collect : ASTVisitor<Collect, VisitFlags::Expressions> {
+        TraceIndexer& t;
+        std::vector<int64_t> out;
+        explicit Collect(TraceIndexer& t) : t(t) {}
+        void handle(const NamedValueExpression& e) { add(e); }
+        void handle(const HierarchicalValueExpression& e) { add(e); }
+        // Index and range expressions select bits; they are not connected Signals.
+        void handle(const ElementSelectExpression& e) {
+            if (auto s = t.signalOf(e)) out.push_back(*s);
+            else e.value().visit(*this);
+        }
+        void handle(const RangeSelectExpression& e) { e.value().visit(*this); }
+        void add(const Expression& e) { if (auto s = t.signalOf(e)) out.push_back(*s); }
+    };
+
+    void connections(const InstanceSymbol& inst) {
+        for (auto conn : inst.getPortConnections()) {
+            if (conn->port.kind != SymbolKind::Port)
+                continue; // interface ports are bound through aliases
+            auto& port = conn->port.as<PortSymbol>();
+            auto expr = conn->getExpression();
+            if (!expr || !port.internalSymbol)
+                continue;
+            auto innerIt = idx.signalIds.find(port.internalSymbol->getHierarchicalPath());
+            if (innerIt == idx.signalIds.end())
+                continue;
+            auto range = expr->sourceRange;
+            conns.emplace_back(posOf(range.start()), range.end().offset());
+            Collect c(*this);
+            expr->visit(c);
+            auto l = idx.loc(range.start());
+            for (auto outer : c.out)
+                db.insert("INSERT INTO port_edges(outer_id,inner_id,dir,file,line,col) VALUES(?,?,?,?,?,?)",
+                          {outer, innerIt->second, std::string(directionName(port.direction)), l.file,
+                           l.line, l.col});
+        }
+    }
+
+    struct Visitor : ASTVisitor<Visitor, VisitFlags::AllGood> {
+        TraceIndexer& t;
+        const char* ctx = "other";
+        explicit Visitor(TraceIndexer& t) : t(t) {}
+
+        void handle(const InstanceSymbol& inst) {
+            t.connections(inst);
+            auto saved = ctx;
+            ctx = "other";
+            visit(inst.body);
+            ctx = saved;
+        }
+        void handle(const ProceduralBlockSymbol& pb) {
+            auto saved = std::exchange(ctx, procKind(pb.procedureKind));
+            visitDefault(pb);
+            ctx = saved;
+        }
+        void handle(const ContinuousAssignSymbol& ca) {
+            auto saved = std::exchange(ctx, "assign");
+            visitDefault(ca);
+            ctx = saved;
+        }
+        void handle(const AssignmentExpression& a) {
+            t.assigned(a.left(), ctx);
+            visitDefault(a);
+        }
+        void handle(const VariableSymbol& v) { initializer(v, "initializer"); }
+        void handle(const NetSymbol& n) { initializer(n, "assign"); }
+        void initializer(const ValueSymbol& v, const char* kind) {
+            if (auto init = v.getInitializer()) {
+                if (auto it = t.idx.signalIds.find(v.getHierarchicalPath()); it != t.idx.signalIds.end())
+                    t.site(it->second, "drive", kind, v.location);
+                auto saved = std::exchange(ctx, kind);
+                init->visit(*this);
+                ctx = saved;
+            }
+        }
+        void handle(const NamedValueExpression& e) { t.reference(e, ctx); }
+        void handle(const HierarchicalValueExpression& e) { t.reference(e, ctx); }
+        void handle(const ElementSelectExpression& e) {
+            if (t.signalOf(e) && e.value().kind != ExpressionKind::ElementSelect) {
+                t.reference(e, ctx);
+                e.selector().visit(*this);
+            }
+            else
+                visitDefault(e);
+        }
+    };
+};
+
 const char* severityName(DiagnosticSeverity s) {
     switch (s) {
         case DiagnosticSeverity::Ignored: return "ignored";
@@ -357,6 +584,8 @@ int main(int argc, char** argv) {
         Db db(*output);
         Indexer indexer(db, *compilation->getSourceManager());
         indexer.run(root);
+
+        TraceIndexer(db, indexer).run(root);
 
         size_t errors = 0;
         for (auto& diag : compilation->getAllDiagnostics()) {

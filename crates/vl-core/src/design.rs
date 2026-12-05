@@ -71,6 +71,27 @@ pub struct TypeInfo {
     pub members: Vec<TypeMember>,
 }
 
+/// A place where a Signal is driven or read.
+#[derive(Debug, Clone, Serialize)]
+pub struct Site {
+    pub signal: SignalId,
+    /// drive | load
+    pub role: String,
+    /// assign | always_ff | always_comb | always | initial | initializer | ...
+    pub kind: String,
+    pub loc: Option<Loc>,
+}
+
+/// A port connection between the outer Signal and the port's internal Signal of a child Instance.
+#[derive(Debug, Clone, Serialize)]
+pub struct PortEdge {
+    pub outer: SignalId,
+    pub inner: SignalId,
+    /// in | out | inout | ref
+    pub dir: String,
+    pub loc: Option<Loc>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Diagnostic {
     pub severity: String,
@@ -88,6 +109,10 @@ pub struct DesignDb {
     files: Vec<(String, String)>,
     diagnostics: Vec<Diagnostic>,
     virtual_top: ScopeId,
+    sites: HashMap<SignalId, Vec<Site>>,
+    edges: Vec<PortEdge>,
+    edges_by_outer: HashMap<SignalId, Vec<usize>>,
+    edges_by_inner: HashMap<SignalId, Vec<usize>>,
 }
 
 fn loc(files: &HashMap<i64, String>, file: Option<i64>, line: Option<i64>, col: Option<i64>) -> Option<Loc> {
@@ -217,9 +242,51 @@ impl DesignDb {
             diagnostics.push(r?);
         }
 
+        let mut sites: HashMap<SignalId, Vec<Site>> = HashMap::new();
+        for r in c.prepare("SELECT signal_id,role,kind,file,line,col FROM sites ORDER BY rowid")?.query_map([], |r| {
+            Ok(Site {
+                signal: r.get(0)?,
+                role: r.get(1)?,
+                kind: r.get(2)?,
+                loc: loc(&files_by_id, r.get(3)?, r.get(4)?, r.get(5)?),
+            })
+        })? {
+            let site = r?;
+            sites.entry(site.signal).or_default().push(site);
+        }
+        let mut edges = Vec::new();
+        let (mut edges_by_outer, mut edges_by_inner): (HashMap<SignalId, Vec<usize>>, HashMap<SignalId, Vec<usize>>) =
+            Default::default();
+        for r in c.prepare("SELECT outer_id,inner_id,dir,file,line,col FROM port_edges ORDER BY rowid")?.query_map([], |r| {
+            Ok(PortEdge {
+                outer: r.get(0)?,
+                inner: r.get(1)?,
+                dir: r.get(2)?,
+                loc: loc(&files_by_id, r.get(3)?, r.get(4)?, r.get(5)?),
+            })
+        })? {
+            let e = r?;
+            edges_by_outer.entry(e.outer).or_default().push(edges.len());
+            edges_by_inner.entry(e.inner).or_default().push(edges.len());
+            edges.push(e);
+        }
+
         let scope_by_path = scopes.values().map(|s| (s.path.clone(), s.id)).collect();
         let signal_by_path = signals.values().map(|s| (s.path.clone(), s.id)).collect();
-        Ok(Self { scopes, signals, types, scope_by_path, signal_by_path, files, diagnostics, virtual_top })
+        Ok(Self {
+            scopes,
+            signals,
+            types,
+            scope_by_path,
+            signal_by_path,
+            files,
+            diagnostics,
+            virtual_top,
+            sites,
+            edges,
+            edges_by_outer,
+            edges_by_inner,
+        })
     }
 
     pub fn virtual_top(&self) -> &Scope {
@@ -239,6 +306,17 @@ impl DesignDb {
     }
     pub fn signals(&self) -> impl Iterator<Item = &Signal> {
         self.signals.values()
+    }
+    pub fn sites(&self, signal: SignalId) -> &[Site] {
+        self.sites.get(&signal).map_or(&[], Vec::as_slice)
+    }
+    /// Port edges where `signal` is the outer (parent-side) Signal.
+    pub fn edges_as_outer(&self, signal: SignalId) -> impl Iterator<Item = &PortEdge> {
+        self.edges_by_outer.get(&signal).into_iter().flatten().map(|&i| &self.edges[i])
+    }
+    /// Port edges where `signal` is the port's internal Signal.
+    pub fn edges_as_inner(&self, signal: SignalId) -> impl Iterator<Item = &PortEdge> {
+        self.edges_by_inner.get(&signal).into_iter().flatten().map(|&i| &self.edges[i])
     }
     pub fn diagnostics(&self) -> &[Diagnostic] {
         &self.diagnostics

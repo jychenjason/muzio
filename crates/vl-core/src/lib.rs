@@ -2,6 +2,7 @@
 pub mod binding;
 pub mod design;
 pub mod session;
+pub mod trace;
 pub mod value;
 pub mod wave;
 

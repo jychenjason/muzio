@@ -1,3 +1,4 @@
+#![allow(dead_code)] // each test binary uses a subset
 // Builds the Design Database of a golden design once per test binary.
 use std::path::PathBuf;
 use std::process::Command;
