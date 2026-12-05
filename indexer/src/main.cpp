@@ -465,6 +465,26 @@ private:
         }
     }
 
+    // Member path, below `iface`, of the signal a clocking block variable is bound to.
+    static std::string clockVarSignal(const ClockVarSymbol& cv, const InstanceSymbol& iface) {
+        const Expression* e = cv.getInitializer();
+        while (e) {
+            if (e->kind == ExpressionKind::ElementSelect)
+                e = &e->as<ElementSelectExpression>().value();
+            else if (e->kind == ExpressionKind::RangeSelect)
+                e = &e->as<RangeSelectExpression>().value();
+            else
+                break;
+        }
+        if (e && (e->kind == ExpressionKind::NamedValue || e->kind == ExpressionKind::HierarchicalValue)) {
+            auto full = hierPath(e->as<ValueExpressionBase>().symbol);
+            auto base = hierPath(iface) + ".";
+            if (full.rfind(base, 0) == 0)
+                return full.substr(base.size());
+        }
+        return std::string(cv.name);
+    }
+
     // `vif.x`, `vif.cb.x`: a member access whose base is a Virtual Interface handle (slang binds
     // `x` in a stand-in Instance of the handle's interface, which is not in the hierarchy).
     bool virtualMember(const MemberAccessExpression& e, const char* role) {
@@ -481,8 +501,9 @@ private:
         auto& vit = type.as<VirtualInterfaceType>();
         std::string member;
         if (chain.front()->kind == SymbolKind::ClockVar) {
-            // A clocking block variable stands for the interface signal of its name.
-            member = chain.front()->name;
+            // A clocking block variable stands for the signal it is bound to: its own name
+            // (`output x`) or the one in its expression (`output x = other`, `= other[3:0]`).
+            member = clockVarSignal(chain.front()->as<ClockVarSymbol>(), vit.iface);
         }
         else {
             for (auto it = chain.rbegin(); it != chain.rend(); ++it)

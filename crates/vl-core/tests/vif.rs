@@ -54,3 +54,23 @@ fn structural_drivers_are_kept_beside_virtual_interface_ones() {
     // ready is assigned in dut through the interface port, and nowhere through a handle.
     assert_eq!(hits(&db, "tb_top.u_bus0.ready", Role::Driver), [(14, "assign".to_string())]);
 }
+
+#[test]
+fn accesses_through_an_array_of_handles_reach_every_instance_of_an_instance_array() {
+    let db = db();
+    for lane in ["tb_top.u_lanes.u_lane[0]", "tb_top.u_lanes.u_lane[1]"] {
+        assert_eq!(hits(&db, &format!("{lane}.req"), Role::Driver), vif(&[73, 75]), "{lane}");
+    }
+}
+
+#[test]
+fn clocking_variables_bound_to_another_signal_reach_that_signal() {
+    let db = db();
+    // `output tag = tag_q`: a write of cb.tag drives tag_q.
+    assert_eq!(hits(&db, "tb_top.u_lanes.u_lane[0].tag_q", Role::Driver), vif(&[74]));
+    // `input gnt = gnt_q`: reading cb.gnt reads gnt_q; the clocking block samples it.
+    assert_eq!(
+        hits(&db, "tb_top.u_lanes.u_lane[1].gnt_q", Role::Load),
+        [(65, "clocking".to_string()), (75, "vif".to_string())]
+    );
+}

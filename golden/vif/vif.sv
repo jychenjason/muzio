@@ -52,4 +52,33 @@ module tb_top;
     d.run();
     m.run();
   end
+  lanes u_lanes (clk);
+endmodule
+
+// Arrays of handles to an array of Instances, and clocking variables bound to other signals.
+interface lane_if (input logic clk);
+  logic       req;
+  logic [3:0] tag_q;
+  logic       gnt_q;
+  clocking cb @(posedge clk);
+    output tag = tag_q;
+    input gnt = gnt_q;
+  endclocking
+endinterface
+
+package lane_pkg;
+  class lane_agent;
+    virtual lane_if lanes[2];
+    task run(int i);
+      lanes[i].req <= 1'b1;
+      lanes[1].cb.tag <= 4'h3;
+      if (lanes[0].cb.gnt) lanes[i].req <= 1'b0;
+    endtask
+  endclass
+endpackage
+
+module lanes (input logic clk);
+  import lane_pkg::*;
+  lane_if u_lane[2] (clk);
+  lane_agent a;
 endmodule
