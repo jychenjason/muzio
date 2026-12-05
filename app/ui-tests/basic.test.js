@@ -6,7 +6,7 @@
 test("hierarchy shows the Tops and the package", async () => {
   await until(() => st.info, "the design to open");
   const names = await until(() => { const n = qa("#tree .node .nm, #tree .node").map((e) => e.textContent); return n.length >= 4 && n; }, "tree nodes");
-  for (const n of ["tb_top", "u_bus", "u_dut", "vl_pkg"]) assert(names.some((x) => x.includes(n)), `${n} not in the hierarchy: ${names}`);
+  for (const n of ["tb_top", "u_bus", "u_dut", "tb_pkg"]) assert(names.some((x) => x.includes(n)), `${n} not in the hierarchy: ${names}`);
 });
 
 test("the Signals list shows tb_top's signals", async () => {

@@ -1,5 +1,5 @@
 module dut
-  import vl_pkg::*;
+  import tb_pkg::*;
 (
   input  logic       clk,
   input  logic       rst_n,

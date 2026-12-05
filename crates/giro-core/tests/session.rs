@@ -16,7 +16,7 @@ fn hierarchy_starts_at_virtual_top() {
     let s = session();
     let top = s.children(s.db.virtual_top().id).unwrap();
     let roots: Vec<_> = top.scopes.iter().map(|n| (n.path.as_str(), n.kind.as_str())).collect();
-    assert_eq!(roots, [("tb_top", "module"), ("vl_pkg", "package")]);
+    assert_eq!(roots, [("tb_top", "module"), ("tb_pkg", "package")]);
     let tb = s.children(top.scopes[0].id).unwrap();
     let names: Vec<_> = tb.scopes.iter().map(|n| (n.name.as_str(), n.kind.as_str())).collect();
     assert_eq!(names, [("u_bus", "interface"), ("u_dut", "module")]);
@@ -96,7 +96,7 @@ fn struct_fields_are_child_signals() {
 #[test]
 fn packages_are_scopes_under_the_virtual_top() {
     let s = session();
-    let pkg = s.db.scope_by_path("vl_pkg").unwrap();
+    let pkg = s.db.scope_by_path("tb_pkg").unwrap();
     assert_eq!(pkg.kind, "package");
     assert_eq!(pkg.parent, Some(s.db.virtual_top().id));
     // The design Tops come first.

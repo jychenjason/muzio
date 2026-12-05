@@ -1,5 +1,5 @@
 module tb_top;
-  import vl_pkg::*;
+  import tb_pkg::*;
   logic       clk = 0;
   logic       rst_n = 0;
   logic [7:0] result;
