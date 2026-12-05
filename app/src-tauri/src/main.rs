@@ -2,8 +2,10 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
-use tauri::State;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter, Manager, State};
+use vl_core::search::{Control, Query, Search};
 use vl_core::session::{Annotation, Children, ScopeSource, SignalTarget, Track, TrackChange, View};
 use vl_core::value::Radix;
 use vl_core::{ScopeBindingRule, Session};
@@ -11,6 +13,19 @@ use vl_core::{ScopeBindingRule, Session};
 #[derive(Default)]
 struct App {
     session: Mutex<Option<Loaded>>,
+    /// The search running on its own thread, if any: its id and control.
+    search: Mutex<Option<(u64, Arc<Control>)>>,
+    next_search: AtomicU64,
+}
+
+impl App {
+    /// Cancels the running search: a new one replaces it, and a reload or re-open would leave it
+    /// reading a file that is no longer shown.
+    fn cancel_search(&self) {
+        if let Some((_, ctl)) = self.search.lock().unwrap().take() {
+            ctl.cancel();
+        }
+    }
 }
 
 struct Loaded {
@@ -201,6 +216,7 @@ fn startup_args() -> Option<OpenRequest> {
 
 #[tauri::command]
 fn open_design(app: State<App>, req: OpenRequest) -> CmdResult<OpenInfo> {
+    app.cancel_search();
     let loaded = load(req, false)?;
     let info = open_info(&loaded);
     *app.session.lock().unwrap() = Some(loaded);
@@ -209,6 +225,7 @@ fn open_design(app: State<App>, req: OpenRequest) -> CmdResult<OpenInfo> {
 
 #[tauri::command]
 fn reindex(app: State<App>) -> CmdResult<OpenInfo> {
+    app.cancel_search();
     let req = with(&app, |l| Ok(l.req.clone()))?;
     let loaded = load(req, true)?;
     let info = open_info(&loaded);
@@ -219,6 +236,7 @@ fn reindex(app: State<App>) -> CmdResult<OpenInfo> {
 /// Reloads the Waveform File after a rerun of the simulation, keeping the Design Database.
 #[tauri::command]
 fn reload_wave(app: State<App>) -> CmdResult<OpenInfo> {
+    app.cancel_search();
     with(&app, |l| {
         let wave = l.req.wave.as_ref().map(|w| Path::new(&l.req.cwd).join(w));
         l.session = Session::open(&l.db_path, wave.as_deref(), l.session.rules.clone()).map_err(err)?;
@@ -336,14 +354,56 @@ fn values_at(app: State<App>, signals: Vec<i64>, time: u64, radix: Radix) -> Cmd
     with(&app, |l| Ok(l.session.values_at(&signals, time, radix)))
 }
 
+#[derive(Serialize)]
+struct SearchStarted {
+    id: u64,
+    /// Answered at once: `time` is the result.
+    done: bool,
+    time: Option<u64>,
+}
+
+#[derive(Clone, Serialize)]
+struct SearchDone {
+    id: u64,
+    time: Option<u64>,
+    cancelled: bool,
+}
+
+/// Starts an edge or value search. One that needs to read the Waveform File runs on its own
+/// thread, without holding the Session, and ends with a `search-done` event.
 #[tauri::command]
-fn next_change(app: State<App>, signal: i64, time: u64, forward: bool) -> CmdResult<Option<u64>> {
-    with(&app, |l| Ok(l.session.next_change(signal, time, forward)))
+fn start_search(app: State<App>, handle: AppHandle, signal: i64, time: u64, query: Query) -> CmdResult<SearchStarted> {
+    app.cancel_search();
+    let id = app.next_search.fetch_add(1, Ordering::Relaxed) + 1;
+    let job = match with(&app, |l| Ok(l.session.search(signal, time, query)))? {
+        Search::Done(time) => return Ok(SearchStarted { id, done: true, time }),
+        Search::Job(job) => job,
+    };
+    let ctl = Arc::new(Control::default());
+    *app.search.lock().unwrap() = Some((id, ctl.clone()));
+    std::thread::spawn(move || {
+        let res = job.run(&ctl);
+        let state = handle.state::<App>();
+        let mut current = state.search.lock().unwrap();
+        if current.as_ref().is_some_and(|(cur, _)| *cur == id) {
+            *current = None;
+        }
+        drop(current);
+        let done = SearchDone { id, time: res.unwrap_or(None), cancelled: res.is_err() };
+        let _ = handle.emit("search-done", done);
+    });
+    Ok(SearchStarted { id, done: false, time: None })
 }
 
 #[tauri::command]
-fn find_value(app: State<App>, signal: i64, time: u64, text: String, radix: Radix) -> CmdResult<Option<u64>> {
-    with(&app, |l| Ok(l.session.find_value(signal, time, &text, radix)))
+fn cancel_search(app: State<App>) {
+    app.cancel_search();
+}
+
+/// Id and share done (0 to 1) of the running search.
+#[tauri::command]
+fn search_progress(app: State<App>) -> Option<(u64, f64)> {
+    app.search.lock().unwrap().as_ref().map(|(id, ctl)| (*id, ctl.progress()))
 }
 
 #[tauri::command]
@@ -421,8 +481,9 @@ fn main() {
             track,
             struct_tracks,
             values_at,
-            next_change,
-            find_value,
+            start_search,
+            cancel_search,
+            search_progress,
             signal_row,
             signal_target,
             wave_target,

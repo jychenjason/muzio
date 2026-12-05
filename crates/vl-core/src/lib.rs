@@ -1,6 +1,7 @@
 //! Core of the Verdi-like debugger: the Design Database, Waveform Files, and the Binding between them.
 pub mod binding;
 pub mod design;
+pub mod search;
 pub mod session;
 pub mod trace;
 pub mod value;

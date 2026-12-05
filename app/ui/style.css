@@ -95,3 +95,5 @@ dialog input { display: block; width: 100%; margin-top: 2px; }
 .hint { color: var(--dim); max-width: 760px; }
 .hit.vif .k { color: #c792ea; font-style: italic; }
 .hit.vif .pth { font-style: italic; }
+#searching { color: var(--dim); display: inline-flex; align-items: center; gap: 6px; }
+#search-progress { width: 90px; height: 8px; }

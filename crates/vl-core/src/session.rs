@@ -1,6 +1,7 @@
 //! What the UI works with: one Design Database, at most one Waveform File, and their Binding.
 use crate::binding::{Binding, ScopeBindingRule};
 use crate::design::{DesignDb, Loc, ScopeId, SignalId};
+use crate::search::{Query, Search, SearchJob};
 use crate::value::{self, Radix};
 use crate::wave::Waveform;
 use crate::{Error, Result};
@@ -8,7 +9,8 @@ use serde::Serialize;
 use std::path::Path;
 
 pub struct Session {
-    pub db: DesignDb,
+    /// Shared with searches that run without the Session.
+    pub db: std::sync::Arc<DesignDb>,
     pub wave: Option<Waveform>,
     pub binding: Binding,
     pub rules: Vec<ScopeBindingRule>,
@@ -109,7 +111,7 @@ pub struct SignalTarget {
 
 impl Session {
     pub fn open(db_path: impl AsRef<Path>, wave_path: Option<&Path>, rules: Vec<ScopeBindingRule>) -> Result<Self> {
-        let db = DesignDb::open(db_path)?;
+        let db = std::sync::Arc::new(DesignDb::open(db_path)?);
         let wave = wave_path.map(Waveform::open).transpose()?;
         let mut s = Session { db, wave, binding: Binding::default(), rules };
         s.rebind();
@@ -283,19 +285,27 @@ impl Session {
     pub fn find_value(&mut self, signal: SignalId, t: u64, text: &str, radix: Radix) -> Option<u64> {
         let g = self.db.signal(signal)?;
         let wp = self.binding.wave_path(signal)?;
-        let (db, want) = (&self.db, text.trim().to_lowercase());
-        // Signals repeat values: format each distinct one once (a bounded cache).
-        let seen = std::cell::RefCell::new(std::collections::HashMap::<String, bool>::new());
-        self.wave.as_mut()?.find(wp, t, |bits| {
-            if let Some(m) = seen.borrow().get(bits) {
-                return *m;
+        let m = crate::search::value_matcher(&self.db, g.type_id, text, radix);
+        self.wave.as_mut()?.find(wp, t, m)
+    }
+
+    /// Starts an edge or value search of `signal` from `t`. A signal already in memory is
+    /// answered at once; one that is not is searched in the FST file by a job that can run on
+    /// another thread, without the Session.
+    pub fn search(&mut self, signal: SignalId, t: u64, query: Query) -> Search {
+        let (Some(g), Some(wp)) = (self.db.signal(signal), self.binding.wave_path(signal)) else {
+            return Search::Done(None);
+        };
+        let type_id = g.type_id;
+        if let Some(wave) = self.wave.as_ref() {
+            if let Some(sig) = wave.unloaded(wp).and_then(|sr| wave.search_sig(sr)) {
+                let path = wave.path().to_path_buf();
+                return Search::Job(SearchJob { path, sig, t, query, db: self.db.clone(), type_id });
             }
-            let m = value::format(bits, radix, db, g.type_id).to_lowercase() == want;
-            let mut seen = seen.borrow_mut();
-            if seen.len() < 1 << 16 {
-                seen.insert(bits.to_string(), m);
-            }
-            m
+        }
+        Search::Done(match query {
+            Query::Edge { forward } => self.next_change(signal, t, forward),
+            Query::Value { text, radix } => self.find_value(signal, t, &text, radix),
         })
     }
 

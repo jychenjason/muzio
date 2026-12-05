@@ -11,8 +11,9 @@ pub struct Waveform {
     /// Variable paths in file order.
     order: Vec<String>,
     path: PathBuf,
+    is_fst: bool,
     /// Second reader of an FST file, for values at a time without loading whole histories.
-    fst: Option<fst_reader::FstReader<BufReader<std::fs::File>>>,
+    fst: Option<crate::search::Reader>,
 }
 
 /// One value change: time and the value as a bit string (MSB first; may contain x/z).
@@ -37,7 +38,10 @@ impl Waveform {
                 order.push(name);
             }
         }
-        Ok(Self { inner, vars, order, path: path.as_ref().to_path_buf(), fst: None })
+        let is_fst = std::fs::File::open(path.as_ref())
+            .map(|f| fst_reader::is_fst_file(&mut BufReader::new(f)))
+            .unwrap_or(false);
+        Ok(Self { inner, vars, order, path: path.as_ref().to_path_buf(), is_fst, fst: None })
     }
 
     pub fn var_paths(&self) -> impl Iterator<Item = &str> {
@@ -167,14 +171,9 @@ impl Waveform {
         self.window_loaded(path, t0, t1, min_dt)
     }
 
-    fn open_fst(&mut self) -> Option<&mut fst_reader::FstReader<BufReader<std::fs::File>>> {
-        if self.fst.is_none() {
-            let f = std::fs::File::open(&self.path).ok()?;
-            let mut input = BufReader::new(f);
-            if !fst_reader::is_fst_file(&mut input) {
-                return None;
-            }
-            self.fst = Some(fst_reader::FstReader::open(input).ok()?);
+    fn open_fst(&mut self) -> Option<&mut crate::search::Reader> {
+        if self.fst.is_none() && self.is_fst {
+            self.fst = crate::search::open_reader(&self.path);
         }
         self.fst.as_mut()
     }
@@ -303,94 +302,46 @@ impl Waveform {
         first
     }
 
-    /// The changes of `sr` in `[t0, t1]` from the FST file, in time order, until `f` returns true.
-    /// The first section read starts with a frame that repeats the values in effect, so a value
-    /// counts as a change only if it differs from the one before it, or at the file's start.
-    /// `None` when the file is not FST or cannot be read this way.
-    fn fst_scan(&mut self, sr: SignalRef, t0: u64, t1: u64, mut f: impl FnMut(u64, &[u8]) -> bool) -> Option<()> {
-        let start = self.inner.time_table().first().copied().unwrap_or(0);
-        let t1 = t1.min(self.end_time());
-        if t0 > t1 {
-            return Some(());
-        }
-        let reader = self.open_fst()?;
-        let (mut prev, mut have, mut stopped) = (Vec::new(), false, false);
-        let filter = fst_reader::FstFilter::new(t0, t1, vec![fst_reader::FstSignalHandle::from_index(sr.index())]);
-        let res = reader.read_signals(&filter, |t, _, v| {
-            let fst_reader::FstSignalValue::String(b) = v else { return Ok(()) };
-            if t > t1 {
-                return Ok(());
-            }
-            let change = t == start || (have && b != prev.as_slice());
-            prev.clear();
-            prev.extend_from_slice(b);
-            have = true;
-            if change && f(t, b) {
-                stopped = true;
-                return Err(());
-            }
-            Ok(())
-        });
-        if res.is_err() && !stopped {
-            self.fst = None;
+    /// The signal as the FST search functions see it: `None` if the file is not FST.
+    pub(crate) fn search_sig(&self, sr: SignalRef) -> Option<crate::search::Sig> {
+        if !self.is_fst {
             return None;
         }
-        Some(())
+        let tt = self.inner.time_table();
+        Some(crate::search::Sig { idx: sr.index(), start: tt.first().copied().unwrap_or(0), end: self.end_time() })
+    }
+
+    /// A signal of the file that is not loaded: searches read it from the file.
+    pub(crate) fn unloaded(&self, path: &str) -> Option<SignalRef> {
+        self.signal_ref(path).filter(|sr| self.inner.get_signal(*sr).is_none())
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 
     /// `Some(answer)` from the FST file, `None` to fall back to loading the signal.
     fn fst_next_change(&mut self, sr: SignalRef, t: u64, forward: bool) -> Option<Option<u64>> {
-        if forward {
-            let mut found = None;
-            self.fst_scan(sr, t, u64::MAX, |time, _| {
-                if time > t {
-                    found = Some(time);
-                }
-                found.is_some()
-            })?;
-            return Some(found);
-        }
-        // Backward: the last change before `t`, in a window that doubles until one is found.
-        if t == 0 {
-            return Some(None);
-        }
-        let mut span = (self.end_time() / 4096).max(1);
-        loop {
-            let lo = t.saturating_sub(span);
-            let mut found = None;
-            self.fst_scan(sr, lo, t - 1, |time, _| {
-                found = Some(time);
-                false
-            })?;
-            if found.is_some() || lo == 0 {
-                return Some(found);
-            }
-            span = span.saturating_mul(2);
-        }
+        let sig = self.search_sig(sr)?;
+        let res = crate::search::next_change(self.open_fst()?, sig, t, forward, &mut |_| false);
+        self.answer(res)
     }
 
     fn fst_find(&mut self, sr: SignalRef, t: u64, pred: &impl Fn(&str) -> bool) -> Option<Option<u64>> {
-        let matches = |b: &[u8]| match std::str::from_utf8(b) {
-            Ok(v) if !v.bytes().any(|c| c.is_ascii_uppercase()) => pred(v),
-            _ => pred(&String::from_utf8_lossy(b).to_ascii_lowercase()),
-        };
-        let mut found = None;
-        self.fst_scan(sr, t, u64::MAX, |time, b| {
-            if time > t && matches(b) {
-                found = Some(time);
+        let sig = self.search_sig(sr)?;
+        let res = crate::search::find(self.open_fst()?, sig, t, pred, &mut |_| false);
+        self.answer(res)
+    }
+
+    fn answer(&mut self, res: std::result::Result<Option<u64>, crate::search::Stop>) -> Option<Option<u64>> {
+        match res {
+            Ok(found) => Some(found),
+            Err(_) => {
+                // A damaged or still-growing file: let the caller load the signal instead.
+                self.fst = None;
+                None
             }
-            found.is_some()
-        })?;
-        if found.is_none() {
-            // Wrap around: the first match from the start.
-            self.fst_scan(sr, 0, t, |time, b| {
-                if matches(b) {
-                    found = Some(time);
-                }
-                found.is_some()
-            })?;
         }
-        Some(found)
     }
 
     /// All changes in `[t0, t1]`, plus the value in effect at `t0`.

@@ -533,18 +533,56 @@ $("zoom-out").onclick = () => zoom(2);
 $("zoom-fit").onclick = () => { st.view = { t0: 0, t1: Math.max(1, st.info?.end_time ?? 1) }; viewChanged(); };
 
 function selectedTrack() { const i = [...st.selectedRows][0]; return i === undefined ? null : st.tracks[i]; }
-async function jumpEdge(forward) {
+// ---------- edge and value search ----------
+// A search that reads the Waveform File runs in the background: the rest of the UI keeps
+// working, it shows progress, and it can be cancelled (Cancel, Esc, or a new search).
+let search = null; // { id, track, cursor, what }
+async function startSearch(query, what) {
   const t = selectedTrack(); if (!t) return;
-  const time = await call("next_change", { signal: t.row.id, time: Math.round(st.cursor), forward });
-  if (time != null) { await setCursor(time); revealCursor(); }
+  const cursor = Math.round(st.cursor);
+  const r = await call("start_search", { signal: t.row.id, time: cursor, query });
+  if (r.done) { search = null; showSearching(); return finishSearch(r.time, what, t); }
+  search = { id: r.id, track: t, cursor, what };
+  showSearching();
 }
-$("edge-next").onclick = () => jumpEdge(true);
-$("edge-prev").onclick = () => jumpEdge(false);
-$("value-search").addEventListener("keydown", async (e) => {
+async function finishSearch(time, what, t) {
+  if (time != null) { await setCursor(time); revealCursor(); }
+  else status(what === "edge" ? `No more changes of ${t.row.path} in that direction` : `"${what}" not found in ${t.row.path}`);
+}
+function showSearching() {
+  $("searching").hidden = !search;
+  if (!search) return;
+  $("search-label").textContent = search.what === "edge" ? `Searching ${search.track.row.path}…` : `Finding "${search.what}"…`;
+  $("search-progress").value = 0;
+}
+window.__TAURI__.event.listen("search-done", async (e) => {
+  const d = e.payload;
+  if (!search || d.id !== search.id) return;
+  const s = search;
+  search = null;
+  showSearching();
+  if (d.cancelled) { status("Search cancelled"); return; }
+  // The cursor was moved by hand meanwhile: report, do not jump.
+  if (Math.round(st.cursor) !== s.cursor) { status(d.time != null ? `Found at ${fmtTime(d.time)} (cursor moved; not jumping)` : "Search finished: not found"); return; }
+  await finishSearch(d.time, s.what, s.track);
+});
+setInterval(async () => {
+  if (!search) return;
+  const p = await invoke("search_progress").catch(() => null);
+  if (p && search && p[0] === search.id) $("search-progress").value = p[1];
+}, 150);
+function cancelSearch() {
+  if (search) invoke("cancel_search");
+}
+$("search-cancel").onclick = cancelSearch;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && search) cancelSearch(); });
+
+$("edge-next").onclick = () => startSearch({ kind: "edge", forward: true }, "edge");
+$("edge-prev").onclick = () => startSearch({ kind: "edge", forward: false }, "edge");
+$("value-search").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
-  const t = selectedTrack(); const q = e.target.value.trim(); if (!t || !q) return;
-  const time = await call("find_value", { signal: t.row.id, time: Math.round(st.cursor), text: q, radix: st.radix });
-  if (time != null) { await setCursor(time); revealCursor(); } else status(`"${q}" not found in ${t.row.path}`);
+  const q = e.target.value.trim(); if (!q) return;
+  startSearch({ kind: "value", text: q, radix: st.radix }, q);
 });
 function removeSelected() {
   st.tracks = st.tracks.filter((_, i) => !st.selectedRows.has(i));
