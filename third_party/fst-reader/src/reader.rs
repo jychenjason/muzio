@@ -848,7 +848,7 @@ impl<
 
             // only read frame if this is the first section and there is no other data for
             // the start time.
-            // verdi-like patch: when a time filter skips earlier sections, the first section read
+            // giro patch: when a time filter skips earlier sections, the first section read
             // is not the file's first one and its frame holds the values in effect at its start
             // (the values of signals that do not change in the window): always read it then.
             let is_file_first = sections.first().map(|s| s.file_offset) == Some(section.file_offset);

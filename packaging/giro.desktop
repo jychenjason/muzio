@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=vl
+Name=giro
 GenericName=SystemVerilog debugger
 Comment=SystemVerilog design hierarchy, tracing and waveforms
-Exec=vl
-Icon=vl
+Exec=giro
+Icon=giro
 Terminal=false
 Categories=Development;Electronics;

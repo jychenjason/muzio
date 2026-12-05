@@ -1,7 +1,7 @@
 mod common;
-use vl_core::session::View;
-use vl_core::value::Radix;
-use vl_core::Session;
+use giro_core::session::View;
+use giro_core::value::Radix;
+use giro_core::Session;
 
 fn all(s: &Session) -> View {
     View { t0: 0, t1: s.end_time(), px: s.end_time() }

@@ -1,14 +1,14 @@
-// vl: Tauri shell over vl-core. Commands are thin wrappers around `Session`.
+// giro: Tauri shell over giro-core. Commands are thin wrappers around `Session`.
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
-use vl_core::search::{Control, Query, Search};
-use vl_core::session::{Annotation, Children, ScopeSource, SignalTarget, TrackData, View};
-use vl_core::value::Radix;
-use vl_core::{ScopeBindingRule, Session};
+use giro_core::search::{Control, Query, Search};
+use giro_core::session::{Annotation, Children, ScopeSource, SignalTarget, TrackData, View};
+use giro_core::value::Radix;
+use giro_core::{ScopeBindingRule, Session};
 
 #[derive(Default)]
 struct App {
@@ -106,8 +106,8 @@ fn read_rules(path: &Path) -> Result<Vec<ScopeBindingRule>, String> {
     Ok(rules)
 }
 
-/// `vl -f run.f -top tb_top -wave sim.fst [-vtop map.txt]` (also accepts `--top`, `-ssf`),
-/// or `vl -session x.vls`.
+/// `giro -f run.f -top tb_top -wave sim.fst [-vtop map.txt]` (also accepts `--top`, `-ssf`),
+/// or `giro -session x.giro`.
 fn parse_args() -> Option<OpenRequest> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut req = OpenRequest { cwd: std::env::current_dir().ok()?.display().to_string(), ..Default::default() };
@@ -120,7 +120,7 @@ fn parse_args() -> Option<OpenRequest> {
             "-wave" | "--wave" | "-ssf" => req.wave = val,
             "-vtop" => match val.as_deref().map(|v| read_rules(&Path::new(&req.cwd).join(v))) {
                 Some(Ok(rules)) => req.rules.extend(rules),
-                Some(Err(e)) => eprintln!("vl: {e}"),
+                Some(Err(e)) => eprintln!("giro: {e}"),
                 None => {}
             },
             "-session" => {
@@ -136,9 +136,9 @@ fn parse_args() -> Option<OpenRequest> {
                             r.session = Some(v);
                             return Some(r);
                         }
-                        eprintln!("vl: {}: not a Session file", path.display());
+                        eprintln!("giro: {}: not a Session file", path.display());
                     }
-                    Err(e) => eprintln!("vl: {}: {e}", path.display()),
+                    Err(e) => eprintln!("giro: {}: {e}", path.display()),
                 }
             }
             _ => {
@@ -152,15 +152,15 @@ fn parse_args() -> Option<OpenRequest> {
 }
 
 fn indexer() -> PathBuf {
-    if let Ok(p) = std::env::var("VL_INDEX") {
+    if let Ok(p) = std::env::var("GIRO_INDEX") {
         return p.into();
     }
-    if let Some(p) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("vl-index"))) {
+    if let Some(p) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("giro-index"))) {
         if p.exists() {
             return p;
         }
     }
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../build/indexer/vl-index"))
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../build/indexer/giro-index"))
 }
 
 fn cache_path(req: &OpenRequest) -> PathBuf {
@@ -180,7 +180,7 @@ fn cache_path(req: &OpenRequest) -> PathBuf {
     for b in key.bytes() {
         h = (h ^ b as u64).wrapping_mul(1099511628211);
     }
-    PathBuf::from(home).join(".cache/vl").join(format!("{h:016x}.db"))
+    PathBuf::from(home).join(".cache/giro").join(format!("{h:016x}.db"))
 }
 
 fn run_indexer(req: &OpenRequest, out: &Path) -> CmdResult<()> {
@@ -193,9 +193,9 @@ fn run_indexer(req: &OpenRequest, out: &Path) -> CmdResult<()> {
     if let Some(t) = &req.top {
         cmd.args(["--top", t]);
     }
-    let o = cmd.arg("-o").arg(out).output().map_err(|e| format!("cannot run vl-index: {e}"))?;
+    let o = cmd.arg("-o").arg(out).output().map_err(|e| format!("cannot run giro-index: {e}"))?;
     if !o.status.success() {
-        return Err(format!("vl-index failed:\n{}", String::from_utf8_lossy(&o.stderr)));
+        return Err(format!("giro-index failed:\n{}", String::from_utf8_lossy(&o.stderr)));
     }
     Ok(())
 }
@@ -525,7 +525,7 @@ fn search_progress(app: State<App>) -> Option<(u64, f64)> {
 }
 
 #[tauri::command]
-fn signal_row(app: State<App>, signal: i64) -> CmdResult<Option<vl_core::session::SignalRow>> {
+fn signal_row(app: State<App>, signal: i64) -> CmdResult<Option<giro_core::session::SignalRow>> {
     with(&app, |l| Ok(l.session.signal_row(signal)))
 }
 
@@ -542,18 +542,18 @@ fn wave_target(app: State<App>, wave_path: String) -> CmdResult<Option<SignalTar
 #[derive(Serialize)]
 struct TraceView {
     #[serde(flatten)]
-    hit: vl_core::trace::TraceHit,
+    hit: giro_core::trace::TraceHit,
     /// The source line of the site, trimmed.
     text: String,
     scope_path: String,
 }
 
 #[tauri::command]
-fn trace(app: State<App>, signal: i64, role: vl_core::trace::Role) -> CmdResult<Vec<TraceView>> {
+fn trace(app: State<App>, signal: i64, role: giro_core::trace::Role) -> CmdResult<Vec<TraceView>> {
     with(&app, |l| {
         let db = &l.session.db;
         let mut files: std::collections::HashMap<String, Vec<String>> = Default::default();
-        Ok(vl_core::trace::trace(db, signal, role)
+        Ok(giro_core::trace::trace(db, signal, role)
             .into_iter()
             .map(|hit| {
                 let lines = files.entry(hit.loc.file.clone()).or_insert_with(|| {
@@ -568,27 +568,27 @@ fn trace(app: State<App>, signal: i64, role: vl_core::trace::Role) -> CmdResult<
 }
 
 #[tauri::command]
-fn diagnostics(app: State<App>) -> CmdResult<Vec<vl_core::design::Diagnostic>> {
+fn diagnostics(app: State<App>) -> CmdResult<Vec<giro_core::design::Diagnostic>> {
     with(&app, |l| Ok(l.session.db.diagnostics().to_vec()))
 }
 
-/// Opens a file in the user's editor: `VL_EDITOR` with `{file}` and `{line}`, default `code -g {file}:{line}`.
+/// Opens a file in the user's editor: `GIRO_EDITOR` with `{file}` and `{line}`, default `code -g {file}:{line}`.
 #[tauri::command]
 fn open_external(file: String, line: u32) -> CmdResult<()> {
-    let tpl = std::env::var("VL_EDITOR").unwrap_or_else(|_| "code -g {file}:{line}".into());
+    let tpl = std::env::var("GIRO_EDITOR").unwrap_or_else(|_| "code -g {file}:{line}".into());
     let parts: Vec<String> = tpl
         .split_whitespace()
         .map(|p| p.replace("{file}", &file).replace("{line}", &line.to_string()))
         .collect();
-    let (cmd, args) = parts.split_first().ok_or("VL_EDITOR is empty")?;
+    let (cmd, args) = parts.split_first().ok_or("GIRO_EDITOR is empty")?;
     Command::new(cmd).args(args).spawn().map_err(err)?;
     Ok(())
 }
 
-/// The UI test to run (`VL_UI_TEST`: a test file, with `harness.js` beside it), as one script.
+/// The UI test to run (`GIRO_UI_TEST`: a test file, with `harness.js` beside it), as one script.
 #[tauri::command]
 fn ui_test_script() -> CmdResult<Option<String>> {
-    let Some(path) = std::env::var_os("VL_UI_TEST") else { return Ok(None) };
+    let Some(path) = std::env::var_os("GIRO_UI_TEST") else { return Ok(None) };
     let path = PathBuf::from(path);
     let harness = std::fs::read_to_string(path.with_file_name("harness.js")).map_err(err)?;
     let test = std::fs::read_to_string(&path).map_err(err)?;
@@ -609,9 +609,9 @@ fn ui_test_report(passed: u32, failed: u32, log: Vec<String>) {
 }
 
 fn main() {
-    if std::env::var_os("VL_UI_TEST").is_some() {
+    if std::env::var_os("GIRO_UI_TEST").is_some() {
         // A UI test that never reports (a hung page) fails instead of running forever.
-        let secs = std::env::var("VL_UI_TEST_TIMEOUT").ok().and_then(|s| s.parse().ok()).unwrap_or(180);
+        let secs = std::env::var("GIRO_UI_TEST_TIMEOUT").ok().and_then(|s| s.parse().ok()).unwrap_or(180);
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(secs));
             eprintln!("UI test timed out after {secs} s");
@@ -654,5 +654,5 @@ fn main() {
             ui_test_report
         ])
         .run(tauri::generate_context!())
-        .expect("error while running vl");
+        .expect("error while running giro");
 }

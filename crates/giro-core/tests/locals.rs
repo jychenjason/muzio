@@ -1,8 +1,8 @@
 //! Variables declared in procedural code: the static locals of functions and of begin-end blocks
 //! are Signals in scopes of their own, named as Verilator names them in Waveform Files.
 mod common;
-use vl_core::value::Radix;
-use vl_core::{Binding, DesignDb, Session, Waveform};
+use giro_core::value::Radix;
+use giro_core::{Binding, DesignDb, Session, Waveform};
 
 fn db() -> DesignDb {
     DesignDb::open(common::golden_db("locals")).unwrap()

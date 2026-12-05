@@ -1,5 +1,5 @@
 mod common;
-use vl_core::{Binding, DesignDb, ScopeBindingRule, Waveform};
+use giro_core::{Binding, DesignDb, ScopeBindingRule, Waveform};
 
 fn db() -> DesignDb {
     DesignDb::open(common::golden_db("basic")).unwrap()

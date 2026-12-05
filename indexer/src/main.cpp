@@ -1,4 +1,4 @@
-// vl-index: elaborate a SystemVerilog design with slang and write its Design Database (SQLite).
+// giro-index: elaborate a SystemVerilog design with slang and write its Design Database (SQLite).
 // Elaboration is best-effort: diagnostics are recorded, and whatever elaborates is indexed.
 #include <cstdio>
 #include <fstream>
@@ -782,7 +782,7 @@ int main(int argc, char** argv) {
     if (!driver.parseCommandLine(argc, argv))
         return 1;
     if (!output) {
-        std::fprintf(stderr, "vl-index: missing -o <file>\n");
+        std::fprintf(stderr, "giro-index: missing -o <file>\n");
         return 1;
     }
     if (!driver.processOptions())
@@ -816,11 +816,11 @@ int main(int argc, char** argv) {
                   {std::string("schema_version"), std::string("1")});
         db.insert("INSERT INTO meta(key,value) VALUES(?,?)",
                   {std::string("parsed_ok"), std::string(parsedOk ? "1" : "0")});
-        std::fprintf(stderr, "vl-index: wrote %s (%zu top(s), %zu error(s))\n", output->c_str(),
+        std::fprintf(stderr, "giro-index: wrote %s (%zu top(s), %zu error(s))\n", output->c_str(),
                      root.topInstances.size(), errors);
     }
     catch (const std::exception& e) {
-        std::fprintf(stderr, "vl-index: %s\n", e.what());
+        std::fprintf(stderr, "giro-index: %s\n", e.what());
         return 2;
     }
     return 0;

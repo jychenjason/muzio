@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Installs vl for the current user, without root.
+# Installs giro for the current user, without root.
 #   ./install.sh [DIR]               # asks for the directory (default ~/.local) and confirms
 #   ./install.sh --prefix DIR        # the same, DIR given
 #   ./install.sh --uninstall [DIR]   # removes what it installed there
 #   -y, --yes                        # no questions: DIR as given, else ~/.local
-# Files go to DIR/bin, DIR/share/applications, DIR/share/icons and DIR/share/doc/vl.
+# Files go to DIR/bin, DIR/share/applications, DIR/share/icons and DIR/share/doc/giro.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DEFAULT="$HOME/.local"
@@ -34,7 +34,7 @@ interactive() { [ $YES = 0 ] && [ -r /dev/tty ] && { : </dev/tty; } 2>/dev/null;
 if [ -z "$PREFIX" ]; then
   if interactive; then
     if [ $UNINSTALL = 1 ]; then
-      PREFIX=$(ask "Directory vl was installed in [$DEFAULT]: " "$DEFAULT")
+      PREFIX=$(ask "Directory giro was installed in [$DEFAULT]: " "$DEFAULT")
     else
       PREFIX=$(ask "Install directory [$DEFAULT]: " "$DEFAULT")
     fi
@@ -50,14 +50,14 @@ case "$PREFIX" in /*) ;; *) PREFIX="$PWD/$PREFIX" ;; esac
 PREFIX="${PREFIX%/}"
 
 if [ $UNINSTALL = 1 ]; then
-  [ -e "$PREFIX/bin/vl" ] || { echo "vl is not installed in $PREFIX ($PREFIX/bin/vl not found)" >&2; exit 1; }
-  WHAT="Remove vl from $PREFIX"
+  [ -e "$PREFIX/bin/giro" ] || { echo "giro is not installed in $PREFIX ($PREFIX/bin/giro not found)" >&2; exit 1; }
+  WHAT="Remove giro from $PREFIX"
 else
-  WHAT="Install vl into $PREFIX"
+  WHAT="Install giro into $PREFIX"
 fi
 echo "$WHAT:"
-echo "  $PREFIX/bin/vl, vl-index"
-echo "  $PREFIX/share/applications/vl.desktop, share/icons/.../vl.png, share/doc/vl/"
+echo "  $PREFIX/bin/giro, giro-index"
+echo "  $PREFIX/share/applications/giro.desktop, share/icons/.../giro.png, share/doc/giro/"
 if interactive; then
   case "$(ask "Continue? [y/N] " n)" in
     [yY]|[yY][eE][sS]) ;;
@@ -69,9 +69,9 @@ if [ $UNINSTALL = 0 ]; then
 fi
 BIN="$PREFIX/bin"
 APPS="$PREFIX/share/applications"
-ICON="$PREFIX/share/icons/hicolor/64x64/apps/vl.png"
-DOC="$PREFIX/share/doc/vl"
-FILES=("$BIN/vl" "$BIN/vl-index" "$APPS/vl.desktop" "$ICON" "$DOC/README.md")
+ICON="$PREFIX/share/icons/hicolor/64x64/apps/giro.png"
+DOC="$PREFIX/share/doc/giro"
+FILES=("$BIN/giro" "$BIN/giro-index" "$APPS/giro.desktop" "$ICON" "$DOC/README.md")
 
 refresh() {
   command -v update-desktop-database >/dev/null && update-desktop-database -q "$APPS" 2>/dev/null || true
@@ -82,23 +82,23 @@ if [ $UNINSTALL = 1 ]; then
   rm -f "${FILES[@]}"
   rmdir "$DOC" 2>/dev/null || true
   refresh
-  echo "vl removed from $PREFIX (the Design Database cache ~/.cache/vl is kept)"
+  echo "giro removed from $PREFIX (the Design Database cache ~/.cache/giro is kept)"
   exit 0
 fi
 
-install -Dm755 "$HERE/vl" "$BIN/vl"
-install -Dm755 "$HERE/vl-index" "$BIN/vl-index"
+install -Dm755 "$HERE/giro" "$BIN/giro"
+install -Dm755 "$HERE/giro-index" "$BIN/giro-index"
 install -Dm644 "$HERE/README.md" "$DOC/README.md"
-install -Dm644 "$HERE/vl.png" "$ICON"
+install -Dm644 "$HERE/giro.png" "$ICON"
 # The desktop entry names the program by its full path: ~/.local/bin is not always in the
 # launcher's PATH.
 mkdir -p "$APPS"
-sed "s|^Exec=vl|Exec=$BIN/vl|" "$HERE/vl.desktop" > "$APPS/vl.desktop"
+sed "s|^Exec=giro|Exec=$BIN/giro|" "$HERE/giro.desktop" > "$APPS/giro.desktop"
 refresh
-echo "vl installed in $BIN"
+echo "giro installed in $BIN"
 
 # Libraries the system must provide (WebKitGTK, SQLite...): installing them needs root.
-MISSING=$( { ldd "$BIN/vl"; ldd "$BIN/vl-index"; } 2>/dev/null | sed -n 's/^\s*\(\S*\) => not found/\1/p' | sort -u)
+MISSING=$( { ldd "$BIN/giro"; ldd "$BIN/giro-index"; } 2>/dev/null | sed -n 's/^\s*\(\S*\) => not found/\1/p' | sort -u)
 if [ -n "$MISSING" ]; then
   echo
   echo "Missing system libraries (ask an administrator to install them):"
@@ -112,5 +112,5 @@ esac
 # Desktop menus read ~/.local/share/applications and the system's: elsewhere the entry is not shown.
 case ":${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:$HOME/.local/share:" in
   *":$PREFIX/share:"*) ;;
-  *) echo; echo "For vl in the desktop menu: ln -s \"$APPS/vl.desktop\" ~/.local/share/applications/" ;;
+  *) echo; echo "For giro in the desktop menu: ln -s \"$APPS/giro.desktop\" ~/.local/share/applications/" ;;
 esac

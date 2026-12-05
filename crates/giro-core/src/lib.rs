@@ -1,4 +1,4 @@
-//! Core of the Verdi-like debugger: the Design Database, Waveform Files, and the Binding between them.
+//! Core of giro, the SystemVerilog debugger: the Design Database, Waveform Files, and the Binding between them.
 pub mod binding;
 pub mod design;
 pub mod search;

@@ -21,13 +21,13 @@ pub fn golden_db_top(design: &str, top: &str) -> PathBuf {
         .entry(design.to_string())
         .or_insert_with(|| {
             let dir = repo().join("golden").join(design);
-            let out = std::env::temp_dir().join(format!("vl-golden-{design}-{}.db", std::process::id()));
-            let st = Command::new(repo().join("build/indexer/vl-index"))
+            let out = std::env::temp_dir().join(format!("giro-golden-{design}-{}.db", std::process::id()));
+            let st = Command::new(repo().join("build/indexer/giro-index"))
                 .current_dir(&dir)
                 .args(["-f", "run.f", "--top", top, "-o"])
                 .arg(&out)
                 .status()
-                .expect("build/indexer/vl-index missing: run cmake --build build/indexer");
+                .expect("build/indexer/giro-index missing: run cmake --build build/indexer");
             assert!(st.success());
             out
         })

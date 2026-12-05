@@ -1,4 +1,4 @@
--- Design Database schema (written by vl-index, read by the app).
+-- Design Database schema (written by giro-index, read by the app).
 -- Paths are LRM hierarchical paths from a Top, e.g. tb_top.u_dut.g_stage[0].u_stage.
 -- The Virtual Top is the single scope with kind 'virtual_top' and an empty path.
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

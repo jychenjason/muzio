@@ -1,10 +1,10 @@
 //! Full-view Tracks of many signals: one batch job against one job per signal, all running at
 //! once (as the app did): `batch <db> <wave> <scope> [n]`.
 use std::time::Instant;
-use vl_core::search::Control;
-use vl_core::session::{Fetch, View};
-use vl_core::value::Radix;
-use vl_core::Session;
+use giro_core::search::Control;
+use giro_core::session::{Fetch, View};
+use giro_core::value::Radix;
+use giro_core::Session;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();

@@ -1,4 +1,4 @@
-// UI test harness, loaded with a test file into the running app (VL_UI_TEST, scripts/ui-test.sh).
+// UI test harness, loaded with a test file into the running app (GIRO_UI_TEST, scripts/ui-test.sh).
 // It drives the real UI through DOM events and reports to the app, which exits with the result.
 const T = { tests: [], log: [] };
 function test(name, fn) { T.tests.push({ name, fn }); }

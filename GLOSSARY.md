@@ -1,4 +1,4 @@
-# Verdi-like
+# giro
 
 A debug environment for SystemVerilog designs that links an elaborated design's source and hierarchy with simulation waveforms, so a signal can be followed between code and time.
 

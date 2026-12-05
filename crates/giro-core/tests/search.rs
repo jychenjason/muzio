@@ -1,8 +1,8 @@
 //! Searches as background jobs: same answers as the Session's own searches, and cancellable.
 mod common;
-use vl_core::search::{Control, Query, Search};
-use vl_core::value::Radix;
-use vl_core::Session;
+use giro_core::search::{Control, Query, Search};
+use giro_core::value::Radix;
+use giro_core::Session;
 
 fn session() -> Session {
     Session::open(common::golden_db("basic"), Some(&common::golden_wave("basic", "fst")), vec![]).unwrap()

@@ -2,8 +2,8 @@
 //! golden/ibex/sim.sh have been run.
 mod common;
 use std::time::Instant;
-use vl_core::trace::{trace, Role};
-use vl_core::{Binding, DesignDb, Waveform};
+use giro_core::trace::{trace, Role};
+use giro_core::{Binding, DesignDb, Waveform};
 
 fn ready() -> bool {
     let ok = common::repo().join("build/corpus/ibex").exists() && common::repo().join("golden/ibex/sim.fst").exists();
@@ -112,10 +112,10 @@ fn ibex_parallel_track_reads_match_loaded_tracks() {
     if !ready() {
         return;
     }
-    use vl_core::search::Control;
-    use vl_core::session::{Fetch, View};
-    use vl_core::value::Radix;
-    let open = || vl_core::Session::open(common::golden_db_top("ibex", "tb_ibex"), Some(&common::golden_wave("ibex", "fst")), vec![]).unwrap();
+    use giro_core::search::Control;
+    use giro_core::session::{Fetch, View};
+    use giro_core::value::Radix;
+    let open = || giro_core::Session::open(common::golden_db_top("ibex", "tb_ibex"), Some(&common::golden_wave("ibex", "fst")), vec![]).unwrap();
     let mut loaded = open();
     let end = loaded.end_time();
     let ids: Vec<_> = loaded.db.signals().filter(|g| loaded.binding.wave_path(g.id).is_some()).map(|g| g.id).step_by(113).collect();
@@ -146,9 +146,9 @@ fn ibex_parallel_searches_match_loaded_searches() {
     if !ready() {
         return;
     }
-    use vl_core::search::{Control, Query, Search};
-    use vl_core::value::Radix;
-    let open = || vl_core::Session::open(common::golden_db_top("ibex", "tb_ibex"), Some(&common::golden_wave("ibex", "fst")), vec![]).unwrap();
+    use giro_core::search::{Control, Query, Search};
+    use giro_core::value::Radix;
+    let open = || giro_core::Session::open(common::golden_db_top("ibex", "tb_ibex"), Some(&common::golden_wave("ibex", "fst")), vec![]).unwrap();
     let mut loaded = open();
     let end = loaded.end_time();
     let ids: Vec<_> = loaded.db.signals().filter(|g| loaded.binding.wave_path(g.id).is_some()).map(|g| g.id).step_by(211).collect();

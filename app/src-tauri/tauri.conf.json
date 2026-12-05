@@ -1,13 +1,13 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "vl",
+  "productName": "giro",
   "version": "0.1.0",
-  "identifier": "dev.verdi-like.vl",
+  "identifier": "dev.giro.app",
   "build": { "frontendDist": "../ui" },
   "app": {
     "withGlobalTauri": true,
     "windows": [
-      { "title": "vl", "width": 1400, "height": 900, "dragDropEnabled": false }
+      { "title": "giro", "width": 1400, "height": 900, "dragDropEnabled": false }
     ],
     "security": { "csp": null }
   },

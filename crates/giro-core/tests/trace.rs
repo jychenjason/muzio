@@ -1,6 +1,6 @@
 mod common;
-use vl_core::trace::{trace, Role, TraceHit};
-use vl_core::DesignDb;
+use giro_core::trace::{trace, Role, TraceHit};
+use giro_core::DesignDb;
 
 fn db() -> DesignDb {
     DesignDb::open(common::golden_db("basic")).unwrap()

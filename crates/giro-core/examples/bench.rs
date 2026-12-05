@@ -1,8 +1,8 @@
 //! Times the waveform operations the UI depends on: `bench <db> <wave> [signal paths...]`.
 use std::time::Instant;
-use vl_core::session::View;
-use vl_core::value::Radix;
-use vl_core::Session;
+use giro_core::session::View;
+use giro_core::value::Radix;
+use giro_core::Session;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
@@ -24,7 +24,7 @@ fn main() {
     if let Some(w) = s.wave.as_mut() {
         let end = w.end_time();
         for p in &a[3..] {
-            let mut fresh = vl_core::Waveform::open(&a[2]).unwrap();
+            let mut fresh = giro_core::Waveform::open(&a[2]).unwrap();
             for (what, fwd) in [("next edge", true), ("prev edge", false)] {
                 let t = Instant::now();
                 let r = fresh.next_change(p, end / 2 + 3, fwd);
@@ -42,9 +42,9 @@ fn main() {
         let t = Instant::now();
         let fetch = s.fetch_track(id, Radix::Hex, view, false).unwrap();
         let setup = t.elapsed();
-        if let vl_core::session::Fetch::Job(job) = fetch {
+        if let giro_core::session::Fetch::Job(job) = fetch {
             let t = Instant::now();
-            let d = job.run(&vl_core::search::Control::default()).unwrap().pop().unwrap().1;
+            let d = job.run(&giro_core::search::Control::default()).unwrap().pop().unwrap().1;
             println!("track job {p:<52} setup {setup:>7.1?} (Session held), run {:>7.1?} (free)  {} entries", t.elapsed(), d.track.changes.len());
         }
     }

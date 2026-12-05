@@ -1,11 +1,11 @@
 //! Search jobs on a large file: `searchbench <db> <wave> <signal>...`.
 use std::time::Instant;
-use vl_core::search::{Control, Query, Search};
-use vl_core::value::Radix;
+use giro_core::search::{Control, Query, Search};
+use giro_core::value::Radix;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let mut s = vl_core::Session::open(&a[1], Some(std::path::Path::new(&a[2])), vec![]).unwrap();
+    let mut s = giro_core::Session::open(&a[1], Some(std::path::Path::new(&a[2])), vec![]).unwrap();
     let end = s.end_time();
     for p in &a[3..] {
         let id = s.db.signal_by_path(p).unwrap().id;

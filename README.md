@@ -1,6 +1,6 @@
-# vl — a Verdi-like RTL and waveform debugger
+# giro — a SystemVerilog RTL and waveform debugger
 
-`vl` opens a SystemVerilog design and the waveform its simulation wrote, and links the two:
+`giro` opens a SystemVerilog design and the waveform its simulation wrote, and links the two:
 
 - the design hierarchy with a **Virtual Top** above all Tops and packages
 - source code with the current value of each signal printed next to it
@@ -30,37 +30,37 @@ cmake -S indexer -B build/indexer -DCMAKE_BUILD_TYPE=Release
 cmake --build build/indexer -j
 
 # 2. The app
-cd app/src-tauri && cargo build --release      # → target/release/vl
+cd app/src-tauri && cargo build --release      # → target/release/giro
 ```
 
 **Packages.** `scripts/package.sh` builds both for release and writes to `dist/`:
 
-- `vl-<version>-linux-x86_64.tar.gz`: install for yourself, **without root**:
+- `giro-<version>-linux-x86_64.tar.gz`: install for yourself, **without root**:
 
   ```sh
-  tar xzf vl-0.1.0-linux-x86_64.tar.gz && cd vl-0.1.0-linux-x86_64
+  tar xzf giro-0.1.0-linux-x86_64.tar.gz && cd giro-0.1.0-linux-x86_64
   ./install.sh                  # asks for the directory (Enter: ~/.local), shows where files go, asks to confirm
-  ./install.sh ~/tools/vl       # the directory given; still confirms
+  ./install.sh ~/tools/giro       # the directory given; still confirms
   ./install.sh -y [DIR]         # no questions (scripts): DIR, else ~/.local
   ./install.sh --uninstall [DIR]
   ```
 
-  Files go to `DIR/bin` (`vl`, `vl-index`) and `DIR/share` (desktop entry, icon, README). It
+  Files go to `DIR/bin` (`giro`, `giro-index`) and `DIR/share` (desktop entry, icon, README). It
   says so if `DIR/bin` is not in `PATH`, if the desktop menu will not see the entry, or if a
   system library is missing (WebKitGTK 4.1 and SQLite must be installed on the machine; on
   Ubuntu desktops they usually are).
-- `vl_<version>_amd64.deb`: for the whole machine, with root:
-  `sudo apt install ./dist/vl_0.1.0_amd64.deb`.
+- `giro_<version>_amd64.deb`: for the whole machine, with root:
+  `sudo apt install ./dist/giro_0.1.0_amd64.deb`.
 
-The app looks for the indexer in this order: `$VL_INDEX`, `vl-index` next to the `vl`
-executable, then `build/indexer/vl-index` of the source tree it was built from.
+The app looks for the indexer in this order: `$GIRO_INDEX`, `giro-index` next to the `giro`
+executable, then `build/indexer/giro-index` of the source tree it was built from.
 
 ## Run
 
 From the directory your filelist's paths are relative to:
 
 ```sh
-vl -f run.f -top tb_top -wave sim.fst
+giro -f run.f -top tb_top -wave sim.fst
 ```
 
 | Option | |
@@ -69,14 +69,14 @@ vl -f run.f -top tb_top -wave sim.fst
 | `-top <module>` | the Top to elaborate (also `--top`) |
 | `-wave <file>` | VCD or FST (also `--wave`, `-ssf`) |
 | `-vtop <map>` | Scope Binding Rules, one `wave_scope design_scope` per line (`#` comments) |
-| `-session <x.vls>` | reopen a saved Session (design, waveform, rows, cursor, view) |
+| `-session <x.giro>` | reopen a saved Session (design, waveform, rows, cursor, view) |
 
 With no options, **Open…** asks for the same things. The first open of a design runs the
-indexer and caches its Design Database in `~/.cache/vl/`; later opens of the same filelist and
+indexer and caches its Design Database in `~/.cache/giro/`; later opens of the same filelist and
 Top reuse it until a source file changes (the app then marks the design **Stale** and offers to
 re-index).
 
-`VL_EDITOR` sets the command for **Open in editor**, with `{file}` and `{line}`
+`GIRO_EDITOR` sets the command for **Open in editor**, with `{file}` and `{line}`
 (default `code -g {file}:{line}`).
 
 ## Use
@@ -115,7 +115,7 @@ re-index).
 Reading a large file happens in the background: a row being read shows `loading NN%` and the
 rest of the app keeps working.
 
-**Waveform File changes.** When the simulation rewrites the file, `vl` reloads it once the file
+**Waveform File changes.** When the simulation rewrites the file, `giro` reloads it once the file
 stops changing (checked every 2 s). A view that showed the whole file grows with it. A file
 that cannot be read yet (an FST still being written) keeps the old data on screen.
 
@@ -126,7 +126,7 @@ else, such as a block-level waveform shown under its Instance in the full design
 Signals without data are shown in italics as **Unbound**.
 
 **Sessions.** **Save session…** writes the open design, waveform, rules, rows, Cursor, Markers
-and view to a `.vls` file; reopen it with `vl -session x.vls`.
+and view to a `.giro` file; reopen it with `giro -session x.giro`.
 
 ## Performance
 
@@ -151,8 +151,8 @@ within the pixel. A 425 MB VCD of the same design opens in 0.3 s; VCD signals ar
 
 | | |
 |---|---|
-| `indexer/` | `vl-index`: elaborates the design with [slang](https://github.com/MikePopoloski/slang) and writes the Design Database (SQLite) |
-| `crates/vl-core/` | Design Database access, Binding, tracing, Waveform File reading, the Session |
+| `indexer/` | `giro-index`: elaborates the design with [slang](https://github.com/MikePopoloski/slang) and writes the Design Database (SQLite) |
+| `crates/giro-core/` | Design Database access, Binding, tracing, Waveform File reading, the Session |
 | `app/src-tauri/` | the desktop app (Tauri): commands and background jobs |
 | `app/ui/` | the user interface (HTML, canvas, no framework) |
 | `third_party/fst-reader/` | fst-reader 0.17.1 with one fix: a read from a time inside the file also gets the values in effect at that time |
@@ -162,7 +162,7 @@ within the pixel. A 425 MB VCD of the same design opens in 0.3 s; VCD signals ar
 ## Test
 
 ```sh
-cargo test --release -p vl-core
+cargo test --release -p giro-core
 ```
 
 The tests need the indexer built (step 1 above) and the golden waveforms simulated, which uses
@@ -184,7 +184,7 @@ scripts/ui-test.sh app/ui-tests/basic.test.js
 ```
 
 They need a display (`$DISPLAY`, or `xvfb-run` when installed); the window shows while they
-run. A test file names its design in its header; `VL_UI_TEST=<file>` makes `vl` run it after
+run. A test file names its design in its header; `GIRO_UI_TEST=<file>` makes `giro` run it after
 opening and exit with its result.
 
 ## Not done

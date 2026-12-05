@@ -2,8 +2,8 @@
 //! `virtual` handles. Which Instance a handle points to is only known at run time, so each access is
 //! listed, marked `vif`, for every Instance of the interface.
 mod common;
-use vl_core::trace::{trace, Role};
-use vl_core::DesignDb;
+use giro_core::trace::{trace, Role};
+use giro_core::DesignDb;
 
 fn db() -> DesignDb {
     DesignDb::open(common::golden_db_top("vif", "tb_top")).unwrap()

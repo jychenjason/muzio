@@ -1,4 +1,4 @@
-//! Read-only view of a Design Database written by `vl-index`.
+//! Read-only view of a Design Database written by `giro-index`.
 use crate::Result;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
@@ -459,7 +459,7 @@ impl DesignDb {
     }
 }
 
-/// Same 64-bit FNV-1a hash `vl-index` stores per file.
+/// Same 64-bit FNV-1a hash `giro-index` stores per file.
 fn fnv1a(data: &[u8]) -> String {
     let mut h: u64 = 1469598103934665603;
     for &c in data {
