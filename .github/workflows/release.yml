@@ -16,7 +16,7 @@ jobs:
     needs: test
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: The tag is the version
@@ -30,7 +30,7 @@ jobs:
             cmake ninja-build g++ libsqlite3-dev libwebkit2gtk-4.1-dev librsvg2-dev dpkg-dev
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: build/indexer
           key: indexer-${{ hashFiles('indexer/CMakeLists.txt') }}-${{ hashFiles('indexer/src/**') }}

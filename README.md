@@ -1,5 +1,7 @@
 # muzio — a SystemVerilog RTL and waveform debugger
 
+[![CI](https://github.com/jychenjason/muzio/actions/workflows/ci.yml/badge.svg)](https://github.com/jychenjason/muzio/actions/workflows/ci.yml)
+
 `muzio` opens a SystemVerilog design and the waveform its simulation wrote, and links the two:
 
 - the design hierarchy with a **Virtual Top** above all Tops and packages
@@ -12,6 +14,11 @@
 It reads waveforms; it does not simulate. FSDB is not read: convert it with `fsdb2vcd`
 ([ADR 0002](docs/adr/0002-viewer-not-simulator-no-fsdb.md)). The words used here (Binding,
 Unbound, Session, Marker…) are defined in [GLOSSARY.md](GLOSSARY.md).
+
+## Install
+
+Download the `.deb` or the `.tar.gz` from [Releases](https://github.com/jychenjason/muzio/releases)
+(Ubuntu 24.04 or newer, Linux Mint 22, x86_64), then see **Packages** below; or build it.
 
 ## Build
 
@@ -197,13 +204,13 @@ within the pixel. A 425 MB VCD of the same design opens in 0.3 s; VCD signals ar
 cargo test --release -p muzio-core
 ```
 
-The tests need the indexer built (step 1 above) and the golden waveforms simulated, which uses
-Verilator from the `ghcr.io/vibeic/vibeic-eda` image (Docker):
+The tests need the indexer built (step 1 above). The golden designs' waveforms are in the
+repo; after changing a golden design, simulate it again with Verilator from the
+`ghcr.io/vibeic/vibeic-eda` image (Docker):
 
 ```sh
-golden/basic/sim.sh; golden/arrays/sim.sh
-golden/locals/sim.sh
-golden/ibex/fetch.sh && golden/ibex/sim.sh    # optional: the ibex tests skip without it
+golden/basic/sim.sh; golden/arrays/sim.sh; golden/locals/sim.sh
+golden/ibex/fetch.sh && golden/ibex/sim.sh    # optional, not in the repo: the ibex tests skip without it
 ```
 
 **UI tests** run in the real app on the golden designs, driving it through DOM events
@@ -218,6 +225,11 @@ scripts/ui-test.sh app/ui-tests/basic.test.js
 They need a display (`$DISPLAY`, or `xvfb-run` when installed); the window shows while they
 run. A test file names its design in its header; `MUZIO_UI_TEST=<file>` makes `muzio` run it after
 opening and exit with its result.
+
+**CI** ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs both on every push to
+`main` and on pull requests, the UI tests on Xvfb. **Releases**: push a tag `vX.Y.Z` equal to the
+version in `app/src-tauri/Cargo.toml`; [`release.yml`](.github/workflows/release.yml) runs CI,
+packages, and publishes the GitHub Release with both packages.
 
 ## Not done
 
