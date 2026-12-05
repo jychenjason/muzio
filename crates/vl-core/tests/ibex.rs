@@ -90,3 +90,26 @@ fn ibex_streamed_reads_match_full_loads() {
         }
     }
 }
+
+#[test]
+fn ibex_scanned_searches_match_loaded_searches() {
+    if !ready() {
+        return;
+    }
+    let path = common::golden_wave("ibex", "fst");
+    let mut loaded = Waveform::open(&path).unwrap();
+    let end = loaded.end_time();
+    let paths: Vec<String> = loaded.var_paths().step_by(97).map(str::to_string).collect();
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    loaded.load_many(&refs);
+    for p in &refs {
+        for t in [0, 3, end / 7, end / 2 + 1, end - 2, end] {
+            let mut fresh = Waveform::open(&path).unwrap();
+            for forward in [true, false] {
+                assert_eq!(fresh.next_change(p, t, forward), loaded.next_change(p, t, forward), "{p} from {t} fwd={forward}");
+            }
+            let target = loaded.value_at(p, end / 3).unwrap_or_default();
+            assert_eq!(fresh.find(p, t, |b| b == target), loaded.find(p, t, |b| b == target), "{p} find from {t}");
+        }
+    }
+}

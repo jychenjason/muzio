@@ -284,7 +284,19 @@ impl Session {
         let g = self.db.signal(signal)?;
         let wp = self.binding.wave_path(signal)?;
         let (db, want) = (&self.db, text.trim().to_lowercase());
-        self.wave.as_mut()?.find(wp, t, |bits| value::format(bits, radix, db, g.type_id).to_lowercase() == want)
+        // Signals repeat values: format each distinct one once (a bounded cache).
+        let seen = std::cell::RefCell::new(std::collections::HashMap::<String, bool>::new());
+        self.wave.as_mut()?.find(wp, t, |bits| {
+            if let Some(m) = seen.borrow().get(bits) {
+                return *m;
+            }
+            let m = value::format(bits, radix, db, g.type_id).to_lowercase() == want;
+            let mut seen = seen.borrow_mut();
+            if seen.len() < 1 << 16 {
+                seen.insert(bits.to_string(), m);
+            }
+            m
+        })
     }
 
     pub fn signal_target(&self, signal: SignalId) -> Option<SignalTarget> {

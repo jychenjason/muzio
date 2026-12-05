@@ -257,8 +257,15 @@ impl Waveform {
         Some(bits(sig.get_value_at(&off, off.elements - 1)))
     }
 
-    /// Time of the nearest change strictly after (or before) `t`.
+    /// Time of the nearest change strictly after (or before) `t`. A signal that is not loaded is
+    /// searched in the FST sections near `t` only.
     pub fn next_change(&mut self, path: &str, t: u64, forward: bool) -> Option<u64> {
+        let sr = self.signal_ref(path)?;
+        if self.inner.get_signal(sr).is_none() {
+            if let Some(found) = self.fst_next_change(sr, t, forward) {
+                return found;
+            }
+        }
         let sr = self.load(path)?;
         let tt = self.inner.time_table();
         let ti = self.inner.get_signal(sr)?.time_indices();
@@ -274,6 +281,12 @@ impl Waveform {
 
     /// First change after `t` whose value satisfies `pred` (wrapping around to the start).
     pub fn find(&mut self, path: &str, t: u64, pred: impl Fn(&str) -> bool) -> Option<u64> {
+        let sr = self.signal_ref(path)?;
+        if self.inner.get_signal(sr).is_none() {
+            if let Some(found) = self.fst_find(sr, t, &pred) {
+                return found;
+            }
+        }
         let sr = self.load(path)?;
         let tt = self.inner.time_table();
         let sig = self.inner.get_signal(sr)?;
@@ -288,6 +301,96 @@ impl Waveform {
             }
         }
         first
+    }
+
+    /// The changes of `sr` in `[t0, t1]` from the FST file, in time order, until `f` returns true.
+    /// The first section read starts with a frame that repeats the values in effect, so a value
+    /// counts as a change only if it differs from the one before it, or at the file's start.
+    /// `None` when the file is not FST or cannot be read this way.
+    fn fst_scan(&mut self, sr: SignalRef, t0: u64, t1: u64, mut f: impl FnMut(u64, &[u8]) -> bool) -> Option<()> {
+        let start = self.inner.time_table().first().copied().unwrap_or(0);
+        let t1 = t1.min(self.end_time());
+        if t0 > t1 {
+            return Some(());
+        }
+        let reader = self.open_fst()?;
+        let (mut prev, mut have, mut stopped) = (Vec::new(), false, false);
+        let filter = fst_reader::FstFilter::new(t0, t1, vec![fst_reader::FstSignalHandle::from_index(sr.index())]);
+        let res = reader.read_signals(&filter, |t, _, v| {
+            let fst_reader::FstSignalValue::String(b) = v else { return Ok(()) };
+            if t > t1 {
+                return Ok(());
+            }
+            let change = t == start || (have && b != prev.as_slice());
+            prev.clear();
+            prev.extend_from_slice(b);
+            have = true;
+            if change && f(t, b) {
+                stopped = true;
+                return Err(());
+            }
+            Ok(())
+        });
+        if res.is_err() && !stopped {
+            self.fst = None;
+            return None;
+        }
+        Some(())
+    }
+
+    /// `Some(answer)` from the FST file, `None` to fall back to loading the signal.
+    fn fst_next_change(&mut self, sr: SignalRef, t: u64, forward: bool) -> Option<Option<u64>> {
+        if forward {
+            let mut found = None;
+            self.fst_scan(sr, t, u64::MAX, |time, _| {
+                if time > t {
+                    found = Some(time);
+                }
+                found.is_some()
+            })?;
+            return Some(found);
+        }
+        // Backward: the last change before `t`, in a window that doubles until one is found.
+        if t == 0 {
+            return Some(None);
+        }
+        let mut span = (self.end_time() / 4096).max(1);
+        loop {
+            let lo = t.saturating_sub(span);
+            let mut found = None;
+            self.fst_scan(sr, lo, t - 1, |time, _| {
+                found = Some(time);
+                false
+            })?;
+            if found.is_some() || lo == 0 {
+                return Some(found);
+            }
+            span = span.saturating_mul(2);
+        }
+    }
+
+    fn fst_find(&mut self, sr: SignalRef, t: u64, pred: &impl Fn(&str) -> bool) -> Option<Option<u64>> {
+        let matches = |b: &[u8]| match std::str::from_utf8(b) {
+            Ok(v) if !v.bytes().any(|c| c.is_ascii_uppercase()) => pred(v),
+            _ => pred(&String::from_utf8_lossy(b).to_ascii_lowercase()),
+        };
+        let mut found = None;
+        self.fst_scan(sr, t, u64::MAX, |time, b| {
+            if time > t && matches(b) {
+                found = Some(time);
+            }
+            found.is_some()
+        })?;
+        if found.is_none() {
+            // Wrap around: the first match from the start.
+            self.fst_scan(sr, 0, t, |time, b| {
+                if matches(b) {
+                    found = Some(time);
+                }
+                found.is_some()
+            })?;
+        }
+        Some(found)
     }
 
     /// All changes in `[t0, t1]`, plus the value in effect at `t0`.

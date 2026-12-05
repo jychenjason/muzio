@@ -86,3 +86,25 @@ fn scanned_windows_match_loaded_windows() {
         }
     }
 }
+
+/// Edge and value search on signals that are not loaded agree with loaded ones, from every time.
+#[test]
+fn scanned_searches_match_loaded_searches() {
+    let mut loaded = wave();
+    let end = loaded.end_time();
+    let paths: Vec<String> = loaded.var_paths().map(str::to_string).collect();
+    for p in &paths {
+        loaded.load_many(&[p]);
+        let values: Vec<String> = loaded.changes(p, 0, end).unwrap().into_iter().map(|c| c.bits).collect();
+        for t in 0..=end + 1 {
+            let mut fresh = wave();
+            for forward in [true, false] {
+                assert_eq!(fresh.next_change(p, t, forward), loaded.next_change(p, t, forward), "{p} from {t} fwd={forward}");
+            }
+            for v in &values {
+                let want = loaded.find(p, t, |b| b == v);
+                assert_eq!(fresh.find(p, t, |b| b == v), want, "{p} find {v} from {t}");
+            }
+        }
+    }
+}

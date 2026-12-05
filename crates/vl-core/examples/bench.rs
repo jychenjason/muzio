@@ -21,6 +21,21 @@ fn main() {
         let tr = s.track(id, Radix::Hex, view).unwrap();
         println!("      zoomed 1/1000 {:>9.1?}  {} entries", t.elapsed(), tr.changes.len());
     }
+    if let Some(w) = s.wave.as_mut() {
+        let end = w.end_time();
+        for p in &a[3..] {
+            let mut fresh = vl_core::Waveform::open(&a[2]).unwrap();
+            for (what, fwd) in [("next edge", true), ("prev edge", false)] {
+                let t = Instant::now();
+                let r = fresh.next_change(p, end / 2 + 3, fwd);
+                println!("{what} {p:<52} {:>9.1?}  {r:?}", t.elapsed());
+            }
+            let target = fresh.values_at(&[p.as_str()], end / 2 + 5000).pop().flatten();
+            let t = Instant::now();
+            let r = fresh.find(p, end / 2, |b| Some(b) == target.as_deref());
+            println!("find value {p:<51} {:>9.1?}  {r:?}", t.elapsed());
+        }
+    }
     let core = s.db.scope_by_path("tb_ibex.u_sys.u_top.u_ibex_top.u_ibex_core").unwrap().id;
     let end = s.end_time();
     let t = Instant::now();
