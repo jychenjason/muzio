@@ -753,15 +753,6 @@ fn rc_path(dir: &str) -> PathBuf {
     d.join(RC_NAME)
 }
 
-/// The text of `dir`'s settings: muzio.rc, or the giro.rc of before the rename while there is
-/// no muzio.rc (the first save then writes muzio.rc from it; giro.rc is left as it is).
-fn rc_text(dir: &str) -> String {
-    let path = rc_path(dir);
-    std::fs::read_to_string(&path)
-        .or_else(|_| std::fs::read_to_string(path.with_file_name("giro.rc")))
-        .unwrap_or_default()
-}
-
 /// `key = value` of a line, if it is one.
 fn rc_entry(line: &str) -> Option<(&str, &str)> {
     let t = line.trim();
@@ -783,7 +774,7 @@ struct Rc {
 #[tauri::command]
 fn load_rc(dir: String) -> Rc {
     let path = rc_path(&dir);
-    let text = rc_text(&dir);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
     let values = text.lines().filter_map(rc_entry).map(|(k, v)| (k.to_string(), v.to_string())).collect();
     Rc { path: path.display().to_string(), values }
 }
@@ -793,7 +784,7 @@ fn load_rc(dir: String) -> Rc {
 #[tauri::command]
 fn save_rc(dir: String, values: std::collections::BTreeMap<String, Option<String>>) -> CmdResult<String> {
     let path = rc_path(&dir);
-    let old = rc_text(&dir);
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
     let mut todo = values.clone();
     let mut lines: Vec<String> = Vec::new();
     for line in old.lines() {

@@ -141,8 +141,7 @@ printed in the source on and off. **Settings…** sets the font and size of the 
 Signals list and the source, and shows the version.
 
 These settings are kept per working directory, in its `muzio.rc`, written when you change one
-and read when a design from that directory is opened. (muzio was called giro before: a
-directory with only a `giro.rc` is read from it, and the first change writes `muzio.rc`.)
+and read when a design from that directory is opened.
 
 ```ini
 # one `key = value` per line; muzio keeps your comments and any keys it does not know
