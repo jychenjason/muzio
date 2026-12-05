@@ -10,3 +10,5 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 wellen = "0.25"
+# Patched in the workspace (third_party/fst-reader): reads values at a time from one section.
+fst-reader = "0.17"

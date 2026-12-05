@@ -209,13 +209,13 @@ impl Session {
             }
         }
         let Some(wave) = self.wave.as_mut() else { return vec![] };
+        let ids: Vec<SignalId> = ids.into_iter().filter(|id| self.binding.wave_path(*id).is_some()).collect();
         let paths: Vec<&str> = ids.iter().filter_map(|id| self.binding.wave_path(*id)).collect();
-        wave.load_many(&paths);
+        let values = wave.values_at(&paths, time);
         let mut out = Vec::new();
-        for id in ids {
+        for (id, bits) in ids.into_iter().zip(values) {
             let g = self.db.signal(id).unwrap();
-            let Some(wp) = self.binding.wave_path(id) else { continue };
-            if let Some(bits) = wave.value_at(wp, time) {
+            if let Some(bits) = bits {
                 // Parameters read as numbers, whatever the radix.
                 let r = if g.kind == "parameter" { Radix::Dec } else { radix };
                 out.push(Annotation { signal: id, name: g.name.clone(), text: value::format(&bits, r, &self.db, g.type_id) });
@@ -242,12 +242,13 @@ impl Session {
     pub fn values_at(&mut self, signals: &[SignalId], time: u64, radix: Radix) -> Vec<Option<String>> {
         let Some(wave) = self.wave.as_mut() else { return vec![None; signals.len()] };
         let paths: Vec<&str> = signals.iter().filter_map(|id| self.binding.wave_path(*id)).collect();
-        wave.load_many(&paths);
+        let mut values = wave.values_at(&paths, time).into_iter();
         signals
             .iter()
             .map(|id| {
                 let g = self.db.signal(*id)?;
-                let bits = wave.value_at(self.binding.wave_path(*id)?, time)?;
+                self.binding.wave_path(*id)?;
+                let bits = values.next()??;
                 Some(value::format(&bits, radix, &self.db, g.type_id))
             })
             .collect()

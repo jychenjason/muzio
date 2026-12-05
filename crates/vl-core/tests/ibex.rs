@@ -64,3 +64,29 @@ fn ibex_trace_reaches_into_the_core() {
     let loads = trace(&db, req.id, Role::Load);
     assert!(loads.iter().any(|h| !h.path.contains("u_ibex_core")), "loads stay inside the core: {loads:#?}");
 }
+
+/// Reading around a time (values, windows) agrees with full loads on a real simulator's output,
+/// which has many FST sections and delta cycles.
+#[test]
+fn ibex_streamed_reads_match_full_loads() {
+    if !ready() {
+        return;
+    }
+    let path = common::golden_wave("ibex", "fst");
+    let mut loaded = Waveform::open(&path).unwrap();
+    let end = loaded.end_time();
+    let paths: Vec<String> = loaded.var_paths().step_by(20).map(str::to_string).collect();
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    loaded.load_many(&refs);
+    for t in [0, 1, end / 3, end / 2 + 5, end - 1, end] {
+        let streamed = Waveform::open(&path).unwrap().values_at(&refs, t);
+        let want: Vec<_> = refs.iter().map(|p| loaded.value_at(p, t)).collect();
+        assert_eq!(streamed, want, "values at {t}");
+    }
+    for (t0, t1, dt) in [(0, end, end / 1600), (end / 2, end / 2 + 400, 1), (end / 3, end / 3 + 4000, 7)] {
+        let mut fresh = Waveform::open(&path).unwrap();
+        for p in &refs {
+            assert_eq!(fresh.window(p, t0, t1, dt), loaded.window(p, t0, t1, dt), "{p} {t0}..{t1} /{dt}");
+        }
+    }
+}

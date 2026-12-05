@@ -29,4 +29,14 @@ fn main() {
     let t = Instant::now();
     let n = s.annotations(core, end / 3, Radix::Hex).len();
     println!("annotations core   {:>9.1?}  {n} values (again, loaded)", t.elapsed());
+    let mut worst = std::time::Duration::ZERO;
+    let mut total = std::time::Duration::ZERO;
+    for k in 1..=20u64 {
+        let t = Instant::now();
+        s.annotations(core, end / 21 * k + k * 7919, Radix::Hex);
+        let d = t.elapsed();
+        worst = worst.max(d);
+        total += d;
+    }
+    println!("annotations x20    mean {:>7.1?}  worst {:>7.1?}", total / 20, worst);
 }

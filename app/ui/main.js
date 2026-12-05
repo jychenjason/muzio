@@ -35,7 +35,10 @@ async function openDesign(req) {
 }
 function afterOpen(req) {
   const i = st.info;
-  $("title").textContent = [req.filelist && `-f ${req.filelist}`, req.top && `-top ${req.top}`, req.wave].filter(Boolean).join("  ");
+  const title = [req.filelist && `-f ${req.filelist}`, req.top && `-top ${req.top}`, req.wave].filter(Boolean).join("  ");
+  // Left-to-right marks keep the order inside the right-aligned, start-cut label.
+  $("title").textContent = `\u200e${title}\u200e`;
+  $("title").title = title;
   $("stale").hidden = i.stale_files.length === 0;
   $("stale-msg").textContent = `Design Database is stale: ${i.stale_files.length} source file(s) changed.`;
   $("diag-link").textContent = i.errors + i.warnings ? `${i.errors} error(s), ${i.warnings} warning(s)` : "";
