@@ -1982,7 +1982,7 @@ dependencies = [
 
 [[package]]
 name = "muzio"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "muzio-core",
  "serde",
@@ -1994,7 +1994,7 @@ dependencies = [
 
 [[package]]
 name = "muzio-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "fst-reader",
  "rusqlite",
