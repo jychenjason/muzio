@@ -8,7 +8,9 @@
 <body>
   <header id="toolbar">
     <button id="btn-open" title="Open Filelist / Waveform File">Open…</button>
-    <button id="btn-reload" title="Reload the Waveform File (after re-running the simulation)">Reload wave</button>
+    <button id="btn-reload" title="Reload the Waveform File (also automatic when the file changes)">Reload wave</button>
+    <button id="btn-save" title="Save the Session (signals, cursor, markers, bindings)">Save session…</button>
+    <button id="btn-bindings" title="Scope Binding Rules between the waveform and the design">Bindings…</button>
     <span class="sep"></span>
     <label><input type="checkbox" id="sync-cursor" checked /> Cursor sync</label>
     <label><input type="checkbox" id="sync-selection" checked /> Selection sync</label>
@@ -70,6 +72,25 @@
       <label>Top <input name="top" size="30" /></label>
       <label>Waveform File (VCD/FST) <input name="wave" size="60" /></label>
       <menu><button value="cancel">Cancel</button><button value="ok" id="open-ok">Open</button></menu>
+    </form>
+  </dialog>
+  <dialog id="save-dialog">
+    <form method="dialog">
+      <h3>Save session</h3>
+      <label>Session file (relative to the working dir) <input name="path" size="60" value="vl_session.vls" /></label>
+      <menu><button value="cancel">Cancel</button><button value="ok">Save</button></menu>
+    </form>
+  </dialog>
+  <dialog id="bind-dialog">
+    <form method="dialog">
+      <h3>Scope Binding Rules</h3>
+      <p class="hint">A rule attaches a waveform scope to a design Instance, e.g. a block-level waveform under its Instance in the full design. Longest waveform scope wins; detected root offsets apply after user rules.</p>
+      <div id="auto-rules"></div>
+      <table id="rules"><thead><tr><th>Waveform scope</th><th>Design scope</th><th></th></tr></thead><tbody></tbody></table>
+      <p><button type="button" id="rule-add">Add rule</button>
+        <input id="rules-file" placeholder="mapping file (wave_scope design_scope per line)" size="40" />
+        <button type="button" id="rules-load">Load file</button></p>
+      <menu><button value="cancel">Cancel</button><button value="ok">Apply</button></menu>
     </form>
   </dialog>
   <dialog id="diag-dialog"><form method="dialog"><h3>Diagnostics</h3><div id="diag-list"></div><menu><button>Close</button></menu></form></dialog>

@@ -26,6 +26,12 @@ struct OpenRequest {
     wave: Option<String>,
     /// Directory the Filelist's relative paths are resolved against.
     cwd: String,
+    /// User Scope Binding Rules (from `-vtop <file>` or a Session).
+    #[serde(default)]
+    rules: Vec<ScopeBindingRule>,
+    /// A Session file to restore (`-session <file>`); its content, for the UI.
+    #[serde(default)]
+    session: Option<serde_json::Value>,
 }
 
 #[derive(Serialize)]
@@ -46,7 +52,26 @@ fn err<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
 }
 
-/// `vl -f run.f -top tb_top -wave sim.fst` (also accepts `--top`, `-ssf`).
+/// Scope Binding Rules file: one `wave_scope design_scope` pair per line; `#` starts a comment.
+fn read_rules(path: &Path) -> Result<Vec<ScopeBindingRule>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut rules = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.split('#').next().unwrap().trim();
+        if line.is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let [wave_scope, design_scope] = parts[..] else {
+            return Err(format!("{}:{}: expected `wave_scope design_scope`", path.display(), n + 1));
+        };
+        rules.push(ScopeBindingRule { wave_scope: wave_scope.into(), design_scope: design_scope.into() });
+    }
+    Ok(rules)
+}
+
+/// `vl -f run.f -top tb_top -wave sim.fst [-vtop map.txt]` (also accepts `--top`, `-ssf`),
+/// or `vl -session x.vls`.
 fn parse_args() -> Option<OpenRequest> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut req = OpenRequest { cwd: std::env::current_dir().ok()?.display().to_string(), ..Default::default() };
@@ -57,6 +82,29 @@ fn parse_args() -> Option<OpenRequest> {
             "-f" => req.filelist = val,
             "-top" | "--top" => req.top = val,
             "-wave" | "--wave" | "-ssf" => req.wave = val,
+            "-vtop" => match val.as_deref().map(|v| read_rules(&Path::new(&req.cwd).join(v))) {
+                Some(Ok(rules)) => req.rules.extend(rules),
+                Some(Err(e)) => eprintln!("vl: {e}"),
+                None => {}
+            },
+            "-session" => {
+                let path = Path::new(&req.cwd).join(val.as_deref().unwrap_or_default());
+                match std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| {
+                    serde_json::from_str::<serde_json::Value>(&t).map_err(|e| e.to_string())
+                }) {
+                    Ok(v) => {
+                        // The Session's own open request, resolved relative to the Session file.
+                        if let Ok(mut r) = serde_json::from_value::<OpenRequest>(v["open"].clone()) {
+                            let base = path.parent().unwrap_or(Path::new("."));
+                            r.cwd = base.join(&r.cwd).display().to_string();
+                            r.session = Some(v);
+                            return Some(r);
+                        }
+                        eprintln!("vl: {}: not a Session file", path.display());
+                    }
+                    Err(e) => eprintln!("vl: {}: {e}", path.display()),
+                }
+            }
             _ => {
                 i += 1;
                 continue;
@@ -137,7 +185,7 @@ fn load(req: OpenRequest, force_index: bool) -> CmdResult<Loaded> {
         run_indexer(&req, &db_path)?;
     }
     let wave = req.wave.as_ref().map(|w| Path::new(&req.cwd).join(w));
-    let session = Session::open(&db_path, wave.as_deref(), vec![]).map_err(err)?;
+    let session = Session::open(&db_path, wave.as_deref(), req.rules.clone()).map_err(err)?;
     Ok(Loaded { session, req, db_path })
 }
 
@@ -175,6 +223,64 @@ fn reload_wave(app: State<App>) -> CmdResult<OpenInfo> {
         let wave = l.req.wave.as_ref().map(|w| Path::new(&l.req.cwd).join(w));
         l.session = Session::open(&l.db_path, wave.as_deref(), l.session.rules.clone()).map_err(err)?;
         Ok(open_info(l))
+    })
+}
+
+/// Size and modification time of the Waveform File, to notice a re-run of the simulation.
+#[tauri::command]
+fn wave_stamp(app: State<App>) -> CmdResult<Option<(u64, String)>> {
+    with(&app, |l| {
+        let Some(w) = &l.req.wave else { return Ok(None) };
+        let m = std::fs::metadata(Path::new(&l.req.cwd).join(w)).map_err(err)?;
+        Ok(Some((m.len(), format!("{:?}", m.modified().map_err(err)?))))
+    })
+}
+
+#[tauri::command]
+fn binding_rules(app: State<App>) -> CmdResult<(Vec<ScopeBindingRule>, Vec<ScopeBindingRule>)> {
+    with(&app, |l| Ok((l.session.binding.auto_rules().to_vec(), l.session.rules.clone())))
+}
+
+/// Replaces the user Scope Binding Rules and rebinds.
+#[tauri::command]
+fn set_binding_rules(app: State<App>, rules: Vec<ScopeBindingRule>) -> CmdResult<usize> {
+    with(&app, |l| {
+        l.session.rules = rules.clone();
+        l.req.rules = rules;
+        l.session.rebind();
+        let s = &l.session;
+        Ok(s.db.signals().filter(|g| s.binding.wave_path(g.id).is_some()).count())
+    })
+}
+
+#[tauri::command]
+fn load_rules_file(path: String) -> CmdResult<Vec<ScopeBindingRule>> {
+    read_rules(Path::new(&path))
+}
+
+#[tauri::command]
+fn signal_by_path(app: State<App>, path: String) -> CmdResult<Option<i64>> {
+    with(&app, |l| Ok(l.session.db.signal_by_path(&path).map(|g| g.id)))
+}
+
+/// Writes a Session file. `state` is the UI's state; the open request is added here, with the
+/// working directory made relative to the Session file when possible.
+#[tauri::command]
+fn save_session(app: State<App>, path: String, state: serde_json::Value) -> CmdResult<()> {
+    with(&app, |l| {
+        let target = Path::new(&l.req.cwd).join(&path);
+        let mut open = l.req.clone();
+        open.session = None;
+        if let (Some(dir), Ok(cwd)) = (target.parent(), Path::new(&l.req.cwd).canonicalize()) {
+            if let Ok(dir) = dir.canonicalize() {
+                if let Ok(rel) = cwd.strip_prefix(&dir) {
+                    open.cwd = if rel.as_os_str().is_empty() { ".".into() } else { rel.display().to_string() };
+                }
+            }
+        }
+        let doc = serde_json::json!({ "version": 1, "open": open, "ui": state });
+        std::fs::write(&target, serde_json::to_string_pretty(&doc).map_err(err)?).map_err(err)?;
+        Ok(())
     })
 }
 
@@ -311,6 +417,12 @@ fn main() {
             wave_target,
             diagnostics,
             trace,
+            wave_stamp,
+            binding_rules,
+            set_binding_rules,
+            load_rules_file,
+            signal_by_path,
+            save_session,
             open_external
         ])
         .run(tauri::generate_context!())

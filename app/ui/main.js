@@ -720,17 +720,12 @@ $("open-dialog").addEventListener("close", async () => {
   if ($("open-dialog").returnValue !== "ok") return;
   const f = $("open-dialog").querySelector("form");
   const v = (n) => f[n].value.trim() || null;
-  st.lastReq = { cwd: v("cwd") ?? ".", filelist: v("filelist"), top: v("top"), wave: v("wave") };
+  st.lastReq = { cwd: v("cwd") ?? ".", filelist: v("filelist"), top: v("top"), wave: v("wave"), rules: [] };
   st.tracks = []; st.selectedRows.clear();
   await openDesign(st.lastReq);
 });
 $("btn-reindex").onclick = async () => { status("Re-indexing…"); st.info = await call("reindex"); afterOpen(st.lastReq); };
-$("btn-reload").onclick = async () => {
-  st.info = await call("reload_wave");
-  await refetchTracks();
-  await refreshAnnotations();
-  status("Waveform reloaded");
-};
+$("btn-reload").onclick = () => reloadWave("Waveform reloaded");
 $("btn-editor").onclick = () => {
   if (!st.source?.file) return;
   const hl = $("source").querySelector(".ln.hl");
@@ -746,9 +741,105 @@ window.addEventListener("resize", () => viewChanged());
 
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
 
+// ---------- Session ----------
+function sessionState() {
+  return {
+    radix: st.radix, cursor: st.cursor, markers: st.markers, view: st.view, sync: st.sync,
+    scope: treeNodes.get(st.scope)?.node.path ?? null,
+    signals: st.tracks.map((t) => ({ path: t.row.path, expanded: t.expanded })),
+  };
+}
+$("btn-save").onclick = () => $("save-dialog").showModal();
+$("save-dialog").addEventListener("close", async () => {
+  if ($("save-dialog").returnValue !== "ok") return;
+  const path = $("save-dialog").querySelector("form").path.value.trim();
+  if (!path) return;
+  await call("save_session", { path, state: sessionState() });
+  status(`Session saved to ${path}`);
+});
+
+async function restoreSession(ui) {
+  if (!ui) return;
+  st.radix = ui.radix ?? st.radix;
+  $("radix").value = st.radix;
+  for (const k of ["cursor", "selection", "scope"]) if (ui.sync && k in ui.sync) { st.sync[k] = ui.sync[k]; $(`sync-${k}`).checked = ui.sync[k]; }
+  if (ui.view) st.view = ui.view;
+  st.markers = ui.markers ?? [];
+  st.cursor = ui.cursor ?? 0;
+  const missing = [];
+  for (const s of ui.signals ?? []) {
+    const id = await call("signal_by_path", { path: s.path });
+    if (id == null) { missing.push(s.path); continue; }
+    await addSignal(id);
+    if (s.expanded) await toggleStruct(st.tracks.length - 1);
+  }
+  if (ui.scope) { const id = await revealScope(ui.scope); if (id != null) await selectScope(id); }
+  await refetchTracks();
+  await refreshAnnotations();
+  status(`Session restored` + (missing.length ? `; ${missing.length} signal(s) not in the design: ${missing.slice(0, 3).join(", ")}` : ""));
+}
+
+// ---------- Scope Binding Rules ----------
+function ruleRow(r = { wave_scope: "", design_scope: "" }) {
+  const tr = document.createElement("tr");
+  tr.innerHTML = `<td><input class="w" value="${esc(r.wave_scope)}" placeholder="blk_tb.u_blk" /></td><td><input class="d" value="${esc(r.design_scope)}" placeholder="tb.u_soc.u_blk" /></td><td><button type="button">✕</button></td>`;
+  tr.querySelector("button").onclick = () => tr.remove();
+  $("rules").querySelector("tbody").appendChild(tr);
+}
+$("btn-bindings").onclick = async () => {
+  const [auto, user] = await call("binding_rules");
+  $("auto-rules").textContent = auto.length ? `Detected root offset: ${auto.map((r) => `${r.wave_scope} → ${r.design_scope}`).join(", ")}` : "No root offset detected.";
+  $("rules").querySelector("tbody").innerHTML = "";
+  user.forEach(ruleRow);
+  $("bind-dialog").showModal();
+};
+$("rule-add").onclick = () => ruleRow();
+$("rules-load").onclick = async () => {
+  const path = $("rules-file").value.trim();
+  if (!path) return;
+  const rules = await call("load_rules_file", { path });
+  rules.forEach(ruleRow);
+};
+$("bind-dialog").addEventListener("close", async () => {
+  if ($("bind-dialog").returnValue !== "ok") return;
+  const rules = [...$("rules").querySelectorAll("tbody tr")]
+    .map((tr) => ({ wave_scope: tr.querySelector(".w").value.trim(), design_scope: tr.querySelector(".d").value.trim() }))
+    .filter((r) => r.wave_scope && r.design_scope);
+  const bound = await call("set_binding_rules", { rules });
+  st.lastReq = { ...st.lastReq, rules };
+  for (const t of st.tracks) t.row = (await call("signal_row", { signal: t.row.id })) ?? t.row;
+  await refetchTracks();
+  await refreshAnnotations();
+  if (st.scope != null) await selectScope(st.scope);
+  status(`${rules.length} rule(s) applied; ${bound} design signals bound`);
+});
+
+// ---------- automatic reload when the simulation rewrites the Waveform File ----------
+let loadedStamp = null, seenStamp = null;
+async function reloadWave(reason) {
+  st.info = await call("reload_wave");
+  for (const t of st.tracks) t.row = (await call("signal_row", { signal: t.row.id })) ?? t.row;
+  await refetchTracks();
+  await refreshAnnotations();
+  loadedStamp = JSON.stringify(await call("wave_stamp"));
+  status(reason);
+}
+setInterval(async () => {
+  if (!st.info?.wave) return;
+  let stamp;
+  try { stamp = JSON.stringify(await invoke("wave_stamp")); } catch { return; }
+  if (loadedStamp === null) { loadedStamp = seenStamp = stamp; return; }
+  // Reload once the file stopped changing for one poll (the simulator finished writing).
+  if (stamp !== loadedStamp && stamp === seenStamp) await reloadWave("Waveform File changed on disk: reloaded");
+  seenStamp = stamp;
+}, 2000);
+
 // ---------- start ----------
 (async () => {
   const req = await invoke("startup_args");
-  if (req) { st.lastReq = req; await openDesign(req); }
-  else status("Open a design: Open…  (or start with: vl -f run.f -top tb_top -wave sim.fst)");
+  if (req) {
+    st.lastReq = { ...req, session: null };
+    await openDesign(req);
+    await restoreSession(req.session?.ui);
+  } else status("Open a design: Open…  (or start with: vl -f run.f -top tb_top -wave sim.fst  |  vl -session x.vls)");
 })();
