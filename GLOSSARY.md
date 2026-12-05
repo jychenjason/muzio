@@ -64,6 +64,14 @@ _Avoid_: fan-in, backtrace
 Finding every source location that reads a Signal, following port connections across Instances.
 _Avoid_: fan-out, forward trace
 
+**Final Driver**:
+An assignment or declaration initializer that writes a Signal; Trace Driver stops there. A port is never a Final Driver: a trace crosses it.
+_Avoid_: source, origin
+
+**Port Crossing**:
+One step of a trace through a port connection into a parent or child Instance, kept so the path from the traced Signal to the Final Driver or load can be shown.
+_Avoid_: hop, via
+
 **Active Driver**:
 The one driver of a Signal that produced its value at a given time.
 _Avoid_: current driver

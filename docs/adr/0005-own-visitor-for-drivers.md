@@ -1,0 +1,3 @@
+# Drivers come from our own AST visitor, not slang's DriverTracker
+
+slang v12 has a DriverTracker. Trace Driver must list every assignment of every Instance, and on the golden design the tracker fell short in two ways. It kept one driver per procedure and bit range, so an FSM's five `state <=` lines became one. It also recorded the drivers of a cached instance body once, so the second identical `stage` instance had no drivers. The indexer therefore walks each Instance's body itself and records every assignment left-hand side and declaration initializer as a drive site, and every other reference as a load site.
