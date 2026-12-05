@@ -35,11 +35,19 @@ cd app/src-tauri && cargo build --release      # → target/release/vl
 
 **Packages.** `scripts/package.sh` builds both for release and writes to `dist/`:
 
-- `vl_<version>_amd64.deb`: `vl` and `vl-index` in `/usr/bin`, a desktop entry and an icon;
-  its dependencies (WebKitGTK, SQLite…) are worked out by `dpkg-shlibdeps`. Install with
+- `vl-<version>-linux-x86_64.tar.gz`: install for yourself, **without root**:
+
+  ```sh
+  tar xzf vl-0.1.0-linux-x86_64.tar.gz && cd vl-0.1.0-linux-x86_64
+  ./install.sh                  # → ~/.local/bin/vl, vl-index, desktop entry, icon
+  ./install.sh --prefix DIR     # elsewhere
+  ./install.sh --uninstall      # remove (same --prefix)
+  ```
+
+  It says so if `~/.local/bin` is not in `PATH`, or if a system library is missing (WebKitGTK
+  4.1 and SQLite must be installed on the machine; on Ubuntu desktops they usually are).
+- `vl_<version>_amd64.deb`: for the whole machine, with root:
   `sudo apt install ./dist/vl_0.1.0_amd64.deb`.
-- `vl-<version>-linux-x86_64.tar.gz`: the two programs, to run from any directory (the target
-  machine needs the WebKitGTK 4.1 and SQLite runtime libraries).
 
 The app looks for the indexer in this order: `$VL_INDEX`, `vl-index` next to the `vl`
 executable, then `build/indexer/vl-index` of the source tree it was built from.

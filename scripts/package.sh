@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Builds vl and vl-index for release and packages them as a .deb and a .tar.gz in dist/.
+# Builds vl and vl-index for release and packages them in dist/:
+#   vl-<v>-linux-<arch>.tar.gz   install.sh inside installs for one user, without root (~/.local)
+#   vl_<v>_<arch>.deb            for the whole system (root)
 #   scripts/package.sh            # both
 # vl looks for vl-index next to itself, so both go to the same directory (/usr/bin in the .deb).
 set -euo pipefail
@@ -49,7 +51,8 @@ mkdir -p "$DIST"
 dpkg-deb --build --root-owner-group "$PKG" "$DIST/vl_${VERSION}_${ARCH}.deb" >/dev/null
 TAR="vl-${VERSION}-linux-$(uname -m)"
 mkdir -p "$STAGE/$TAR"
-cp "$PKG/usr/bin/vl" "$PKG/usr/bin/vl-index" README.md "$STAGE/$TAR/"
+cp "$PKG/usr/bin/vl" "$PKG/usr/bin/vl-index" README.md packaging/install.sh packaging/vl.desktop "$STAGE/$TAR/"
+cp app/src-tauri/icons/icon.png "$STAGE/$TAR/vl.png"
 tar -C "$STAGE" -czf "$DIST/$TAR.tar.gz" "$TAR"
 ls -lh "$DIST"
 echo "Depends: $DEPENDS"
