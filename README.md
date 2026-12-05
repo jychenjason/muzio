@@ -39,13 +39,16 @@ cd app/src-tauri && cargo build --release      # → target/release/vl
 
   ```sh
   tar xzf vl-0.1.0-linux-x86_64.tar.gz && cd vl-0.1.0-linux-x86_64
-  ./install.sh                  # → ~/.local/bin/vl, vl-index, desktop entry, icon
-  ./install.sh --prefix DIR     # elsewhere
-  ./install.sh --uninstall      # remove (same --prefix)
+  ./install.sh                  # asks for the directory (Enter: ~/.local), shows where files go, asks to confirm
+  ./install.sh ~/tools/vl       # the directory given; still confirms
+  ./install.sh -y [DIR]         # no questions (scripts): DIR, else ~/.local
+  ./install.sh --uninstall [DIR]
   ```
 
-  It says so if `~/.local/bin` is not in `PATH`, or if a system library is missing (WebKitGTK
-  4.1 and SQLite must be installed on the machine; on Ubuntu desktops they usually are).
+  Files go to `DIR/bin` (`vl`, `vl-index`) and `DIR/share` (desktop entry, icon, README). It
+  says so if `DIR/bin` is not in `PATH`, if the desktop menu will not see the entry, or if a
+  system library is missing (WebKitGTK 4.1 and SQLite must be installed on the machine; on
+  Ubuntu desktops they usually are).
 - `vl_<version>_amd64.deb`: for the whole machine, with root:
   `sudo apt install ./dist/vl_0.1.0_amd64.deb`.
 
