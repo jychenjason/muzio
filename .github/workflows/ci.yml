@@ -1,0 +1,35 @@
+# Builds muzio and runs the core and UI tests (the UI tests in the real app, on Xvfb).
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++ libsqlite3-dev libwebkit2gtk-4.1-dev librsvg2-dev xvfb xauth
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # slang takes most of the indexer's build: keep its build directory between runs.
+      - uses: actions/cache@v4
+        with:
+          path: build/indexer
+          key: indexer-${{ hashFiles('indexer/CMakeLists.txt') }}-${{ hashFiles('indexer/src/**') }}
+          restore-keys: indexer-${{ hashFiles('indexer/CMakeLists.txt') }}-
+      - name: Indexer
+        run: |
+          cmake -S indexer -B build/indexer -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/indexer
+      - name: Core tests
+        run: cargo test --release --workspace
+      - name: UI tests
+        run: scripts/ui-test.sh

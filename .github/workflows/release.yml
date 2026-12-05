@@ -1,0 +1,59 @@
+# Pushing a tag vX.Y.Z (the version in app/src-tauri/Cargo.toml) tests, packages and publishes
+# a GitHub Release with the .deb and the tar.gz.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The tag is the version
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' app/src-tauri/Cargo.toml | head -1)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME, but Cargo.toml has $v" >&2; exit 1; }
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++ libsqlite3-dev libwebkit2gtk-4.1-dev librsvg2-dev dpkg-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: build/indexer
+          key: indexer-${{ hashFiles('indexer/CMakeLists.txt') }}-${{ hashFiles('indexer/src/**') }}
+          restore-keys: indexer-${{ hashFiles('indexer/CMakeLists.txt') }}-
+      - name: Packages
+        run: |
+          cmake -S indexer -B build/indexer -G Ninja -DCMAKE_BUILD_TYPE=Release
+          scripts/package.sh
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prev=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          {
+            echo "## Install"
+            echo
+            echo "Ubuntu 24.04 or newer (or Linux Mint 22), x86_64."
+            echo
+            echo '- For yourself, without root: `tar xzf muzio-*-linux-x86_64.tar.gz && cd muzio-*-linux-x86_64 && ./install.sh`'
+            echo '- For the whole machine: `sudo apt install ./muzio_*_amd64.deb`'
+            echo
+            echo "## Changes"
+            echo
+            git log --no-merges --format='- %s' ${prev:+$prev..}"$GITHUB_REF_NAME"
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --title "muzio ${GITHUB_REF_NAME#v}" --notes-file notes.md

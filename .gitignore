@@ -2,8 +2,7 @@
 /target/
 **/node_modules/
 *.db
-golden/**/sim.fst
-golden/**/sim.vcd
+golden/ibex/sim.fst
 golden/**/obj_dir/
 /app/src-tauri/gen/
 golden/ibex/*.log
