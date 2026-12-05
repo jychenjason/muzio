@@ -141,32 +141,38 @@ impl TrackJob {
     /// Reads the Tracks of all its rows in one pass over the file; each comes with its place in
     /// the request it was made for.
     pub fn run(&self, ctl: &Control) -> std::result::Result<Vec<(usize, TrackData)>, Cancelled> {
-        // Reading is bound by decompression: the rows are shared among a few threads, each
-        // making one pass over the file for its share.
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8).min(self.items.len()).max(1);
-        let chunk = self.items.len().div_ceil(threads);
-        let parts: Vec<&[TrackItem]> = self.items.chunks(chunk).collect();
-        let shares: Vec<std::sync::atomic::AtomicU64> = parts.iter().map(|_| Default::default()).collect();
-        let read = |k: usize, items: &[TrackItem]| -> std::result::Result<Vec<Vec<Change>>, Cancelled> {
+        // Reading is bound by decompression, so it is spread over a few threads: the rows are
+        // shared among groups, and when there are fewer rows than threads, the time of a window
+        // that covers much of the file is cut into parts too.
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+        let groups = self.items.len().clamp(1, threads);
+        let end = self.items.iter().map(|i| i.sig.end).max().unwrap_or(0);
+        let wide = self.view.t1.min(end).saturating_sub(self.view.t0) > end / 64;
+        let parts = if wide { (threads / groups).max(1) } else { 1 };
+        let chunk = self.items.len().div_ceil(groups).max(1);
+        let groups: Vec<&[TrackItem]> = self.items.chunks(chunk).collect();
+        let shares: Vec<std::sync::atomic::AtomicU64> = (0..groups.len() * parts).map(|_| Default::default()).collect();
+        let hook = |g: usize, part: usize, done: f64| {
+            shares[g * parts + part].store(done.to_bits(), std::sync::atomic::Ordering::Relaxed);
+            let all: f64 = shares.iter().map(|x| f64::from_bits(x.load(std::sync::atomic::Ordering::Relaxed))).sum();
+            ctl.report(all / shares.len() as f64);
+            ctl.is_cancelled()
+        };
+        let read = |g: usize, items: &[TrackItem]| -> std::result::Result<Vec<Vec<Change>>, Cancelled> {
             let sigs: Vec<_> = items.iter().map(|i| i.sig).collect();
-            let Some(mut r) = crate::search::open_reader(&self.path) else { return Ok(vec![vec![]; sigs.len()]) };
-            let mut hook = |done: f64| {
-                shares[k].store(done.to_bits(), std::sync::atomic::Ordering::Relaxed);
-                let all: f64 = shares.iter().map(|x| f64::from_bits(x.load(std::sync::atomic::Ordering::Relaxed))).sum();
-                ctl.report(all / shares.len() as f64);
-                ctl.is_cancelled()
-            };
-            match crate::search::windows(&mut r, &sigs, self.view.t0, self.view.t1, self.view.min_dt(), &mut hook) {
+            let h = |part: usize, done: f64| hook(g, part, done);
+            match crate::search::windows_parallel(&self.path, &sigs, self.view.t0, self.view.t1, self.view.min_dt(), parts, &h) {
                 Ok(w) => Ok(w),
                 Err(crate::search::Stop::Aborted) => Err(Cancelled),
                 Err(crate::search::Stop::Unreadable) => Ok(vec![vec![]; sigs.len()]),
             }
         };
-        let windows: Vec<Vec<Change>> = if parts.len() == 1 {
-            read(0, parts[0])?
+        let windows: Vec<Vec<Change>> = if groups.len() == 1 {
+            read(0, groups[0])?
         } else {
             let results: Vec<_> = std::thread::scope(|sc| {
-                let handles: Vec<_> = parts.iter().enumerate().map(|(k, items)| sc.spawn(move || read(k, items))).collect();
+                let read = &read;
+                let handles: Vec<_> = groups.iter().enumerate().map(|(g, items)| sc.spawn(move || read(g, items))).collect();
                 handles.into_iter().map(|h| h.join().unwrap_or(Err(Cancelled))).collect()
             });
             let mut all = Vec::with_capacity(self.items.len());

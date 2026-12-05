@@ -113,3 +113,68 @@ fn ibex_scanned_searches_match_loaded_searches() {
         }
     }
 }
+
+/// Track jobs read a wide window in parts on several threads; joined, they must give the same
+/// Tracks as the signal's loaded history.
+#[test]
+fn ibex_parallel_track_reads_match_loaded_tracks() {
+    if !ready() {
+        return;
+    }
+    use vl_core::search::Control;
+    use vl_core::session::{Fetch, View};
+    use vl_core::value::Radix;
+    let open = || vl_core::Session::open(common::golden_db_top("ibex", "tb_ibex"), Some(&common::golden_wave("ibex", "fst")), vec![]).unwrap();
+    let mut loaded = open();
+    let end = loaded.end_time();
+    let ids: Vec<_> = loaded.db.signals().filter(|g| loaded.binding.wave_path(g.id).is_some()).map(|g| g.id).step_by(113).collect();
+    let paths: Vec<String> = ids.iter().map(|id| loaded.binding.wave_path(*id).unwrap().to_string()).collect();
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    loaded.wave.as_mut().unwrap().load_many(&refs);
+    for view in [View { t0: 0, t1: end, px: 1600 }, View { t0: 0, t1: end, px: 97 }, View { t0: end / 3, t1: end, px: 1000 }] {
+        // One row alone (its time cut in parts), and all rows together.
+        let mut fresh = open();
+        let rows: Vec<_> = ids.iter().map(|id| (*id, false)).collect();
+        let (_, job) = fresh.fetch_tracks(&rows, Radix::Hex, view).unwrap();
+        for (slot, d) in job.unwrap().run(&Control::default()).unwrap() {
+            let want = loaded.track(ids[slot], Radix::Hex, view).unwrap();
+            assert_eq!(serde_json::to_string(&d.track).unwrap(), serde_json::to_string(&want).unwrap(), "{} {view:?}", want.path);
+        }
+        for id in ids.iter().take(5) {
+            let Fetch::Job(job) = fresh.fetch_track(*id, Radix::Hex, view, false).unwrap() else { panic!() };
+            let got = job.run(&Control::default()).unwrap().pop().unwrap().1;
+            let want = loaded.track(*id, Radix::Hex, view).unwrap();
+            assert_eq!(serde_json::to_string(&got.track).unwrap(), serde_json::to_string(&want).unwrap(), "{} {view:?} alone", want.path);
+        }
+    }
+}
+
+/// Search jobs (spread over threads) find what a search of the loaded history finds.
+#[test]
+fn ibex_parallel_searches_match_loaded_searches() {
+    if !ready() {
+        return;
+    }
+    use vl_core::search::{Control, Query, Search};
+    use vl_core::value::Radix;
+    let open = || vl_core::Session::open(common::golden_db_top("ibex", "tb_ibex"), Some(&common::golden_wave("ibex", "fst")), vec![]).unwrap();
+    let mut loaded = open();
+    let end = loaded.end_time();
+    let ids: Vec<_> = loaded.db.signals().filter(|g| loaded.binding.wave_path(g.id).is_some()).map(|g| g.id).step_by(211).collect();
+    let paths: Vec<String> = ids.iter().map(|id| loaded.binding.wave_path(*id).unwrap().to_string()).collect();
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    loaded.wave.as_mut().unwrap().load_many(&refs);
+    for id in &ids {
+        let target = loaded.values_at(&[*id], end / 3, Radix::Hex)[0].clone().unwrap_or_default();
+        for t in [0, 3, end / 7, end / 2 + 1, end - 2, end] {
+            for q in [Query::Edge { forward: true }, Query::Value { text: target.clone(), radix: Radix::Hex }, Query::Value { text: "never".into(), radix: Radix::Hex }] {
+                let Search::Done(want) = loaded.search(*id, t, q.clone()) else { panic!("loaded") };
+                let got = match open().search(*id, t, q.clone()) {
+                    Search::Done(x) => x,
+                    Search::Job(j) => j.run(&Control::default()).unwrap(),
+                };
+                assert_eq!(got, want, "{} {q:?} from {t}", loaded.db.signal(*id).unwrap().path);
+            }
+        }
+    }
+}

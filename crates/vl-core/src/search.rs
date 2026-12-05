@@ -102,28 +102,39 @@ pub(crate) fn windows(r: &mut Reader, sigs: &[Sig], t0: u64, t1: u64, min_dt: u6
     if t0 > end {
         return Ok(vec![vec![]; sigs.len()]);
     }
-    let t1 = t1.min(end);
+    read_part(r, sigs, t0, t1.min(end), &|| crate::wave::Decimator::new(t0, min_dt), hook)
+}
+
+/// Reads `sigs` over `[from, to]` into a decimator each (made by `dec`).
+fn read_part(
+    r: &mut Reader,
+    sigs: &[Sig],
+    from: u64,
+    to: u64,
+    dec: &dyn Fn() -> crate::wave::Decimator,
+    hook: Hook,
+) -> Result<Vec<Vec<crate::wave::Change>>, Stop> {
     // One decimator per handle; a handle asked for twice is read once.
     let mut slot: HashMap<usize, usize> = HashMap::new();
     for s in sigs {
         let n = slot.len();
         slot.entry(s.idx).or_insert(n);
     }
-    let mut dec: Vec<_> = (0..slot.len()).map(|_| crate::wave::Decimator::new(t0, min_dt)).collect();
+    let mut decs: Vec<_> = (0..slot.len()).map(|_| dec()).collect();
     let mut handles: Vec<(usize, usize)> = slot.iter().map(|(h, i)| (*i, *h)).collect();
     handles.sort_unstable();
     let handles = handles.into_iter().map(|(_, h)| fst_reader::FstSignalHandle::from_index(h)).collect();
     let (mut n, mut aborted) = (0u32, false);
-    let filter = fst_reader::FstFilter::new(t0, t1, handles);
+    let filter = fst_reader::FstFilter::new(from, to, handles);
     let res = r.read_signals(&filter, |t, h, v| {
         n = n.wrapping_add(1);
-        if n % 4096 == 1 && hook(share(t.saturating_sub(t0), t1 - t0)) {
+        if n % 4096 == 1 && hook(share(t.saturating_sub(from), to - from)) {
             aborted = true;
             return Err(());
         }
         if let (fst_reader::FstSignalValue::String(b), Some(&i)) = (v, slot.get(&h.get_index())) {
-            if t <= t1 {
-                dec[i].change(t, b);
+            if t <= to {
+                decs[i].change(t, b);
             }
         }
         Ok(())
@@ -132,10 +143,60 @@ pub(crate) fn windows(r: &mut Reader, sigs: &[Sig], t0: u64, t1: u64, min_dt: u6
         _ if aborted => Err(Stop::Aborted),
         Err(_) => Err(Stop::Unreadable),
         Ok(()) => {
-            let out: Vec<Vec<crate::wave::Change>> = dec.into_iter().map(|d| d.finish()).collect();
+            let out: Vec<Vec<crate::wave::Change>> = decs.into_iter().map(|d| d.finish()).collect();
             Ok(sigs.iter().map(|s| out[slot[&s.idx]].clone()).collect())
         }
     }
+}
+
+/// [`windows`] cut into `parts` stretches of time, each read on a thread of its own with its own
+/// reader; the stretches start at pixel bucket boundaries, so joining them gives the same entries
+/// as one pass. `hook` gets the part's number with its share done.
+pub(crate) fn windows_parallel(
+    path: &Path,
+    sigs: &[Sig],
+    t0: u64,
+    t1: u64,
+    min_dt: u64,
+    parts: usize,
+    hook: &(dyn Fn(usize, f64) -> bool + Sync),
+) -> Result<Vec<Vec<crate::wave::Change>>, Stop> {
+    let min_dt = min_dt.max(1);
+    let Some(end) = sigs.iter().map(|s| s.end).max() else { return Ok(vec![]) };
+    if t0 > end {
+        return Ok(vec![vec![]; sigs.len()]);
+    }
+    let t1 = t1.min(end);
+    let buckets = (t1 - t0) / min_dt + 1;
+    let per = buckets.div_ceil(parts.max(1) as u64);
+    let starts: Vec<u64> = (0..parts as u64).map(|j| t0 + j * per * min_dt).filter(|&s| s <= t1).collect();
+    let read = |j: usize| -> Result<Vec<Vec<crate::wave::Change>>, Stop> {
+        let mut r = open_reader(path).ok_or(Stop::Unreadable)?;
+        let to = starts.get(j + 1).map_or(t1, |next| next - 1);
+        let mut h = |d: f64| hook(j, d);
+        if j == 0 {
+            return read_part(&mut r, sigs, t0, to, &|| crate::wave::Decimator::new(t0, min_dt), &mut h);
+        }
+        // Read from just before the stretch: the values in effect there tell a change at its
+        // first time from a repeated value.
+        let from = starts[j];
+        read_part(&mut r, sigs, from - 1, to, &|| crate::wave::Decimator::part(t0, min_dt, from), &mut h)
+    };
+    let results: Vec<_> = if starts.len() == 1 {
+        vec![read(0)]
+    } else {
+        std::thread::scope(|sc| {
+            let hs: Vec<_> = (0..starts.len()).map(|j| sc.spawn(move || read(j))).collect();
+            hs.into_iter().map(|h| h.join().unwrap_or(Err(Stop::Unreadable))).collect()
+        })
+    };
+    let mut out = vec![Vec::new(); sigs.len()];
+    for r in results {
+        for (o, part) in out.iter_mut().zip(r?) {
+            o.extend(part);
+        }
+    }
+    Ok(out)
 }
 
 /// Time of the nearest change strictly after (or before) `t`.
@@ -174,6 +235,19 @@ pub(crate) fn next_change(r: &mut Reader, sig: Sig, t: u64, forward: bool, hook:
     }
 }
 
+/// The first change after `t` and at or before `until`.
+fn next_change_before(r: &mut Reader, sig: Sig, t: u64, until: u64, hook: Hook) -> Result<Option<u64>, Stop> {
+    let mut found = None;
+    let total = until.saturating_sub(t).max(1);
+    scan(r, sig, t, until, &mut |at| hook(share(at.saturating_sub(t), total)), |time, _| {
+        if time > t {
+            found = Some(time);
+        }
+        found.is_some()
+    })?;
+    Ok(found)
+}
+
 /// First change after `t` whose value satisfies `pred`, wrapping around to the start.
 pub(crate) fn find(r: &mut Reader, sig: Sig, t: u64, pred: &dyn Fn(&str) -> bool, hook: Hook) -> Result<Option<u64>, Stop> {
     let matches = |b: &[u8]| match std::str::from_utf8(b) {
@@ -199,6 +273,117 @@ pub(crate) fn find(r: &mut Reader, sig: Sig, t: u64, pred: &dyn Fn(&str) -> bool
         })?;
     }
     Ok(found)
+}
+
+/// A test of a value (its bits as read from the file), made once per thread.
+pub(crate) type MakePred<'a> = &'a (dyn Fn() -> Box<dyn Fn(&[u8]) -> bool + 'a> + Sync);
+
+/// The first change in `[from, to]` after `after` whose value passes the test, searched in `parts`
+/// stretches of time on threads of their own. A stretch stops once an earlier one has found a
+/// change; `hook` gets the stretch's number and its share done, and returns true to abort.
+pub(crate) fn first_change(
+    path: &Path,
+    sig: Sig,
+    from: u64,
+    to: u64,
+    after: Option<u64>,
+    make: MakePred,
+    parts: usize,
+    hook: &(dyn Fn(usize, f64) -> bool + Sync),
+) -> Result<Option<u64>, Stop> {
+    let to = to.min(sig.end);
+    if from > to {
+        return Ok(None);
+    }
+    let parts = parts.max(1) as u64;
+    let per = (to - from + 1).div_ceil(parts);
+    let starts: Vec<u64> = (0..parts).map(|j| from + j * per).filter(|&s| s <= to).collect();
+    let best = std::sync::atomic::AtomicUsize::new(usize::MAX);
+    let search = |j: usize| -> Result<Option<u64>, Stop> {
+        let mut r = open_reader(path).ok_or(Stop::Unreadable)?;
+        let (lo, hi) = (starts[j], starts.get(j + 1).map_or(to, |next| next - 1));
+        let pred = make();
+        let mut found = None;
+        let mut stopped = false;
+        // Read from just before the stretch: the value in effect there tells a change from a
+        // repeat.
+        let res = scan(
+            &mut r,
+            sig,
+            lo.saturating_sub(1),
+            hi,
+            &mut |at| {
+                if best.load(Ordering::Relaxed) < j {
+                    stopped = true;
+                    return true;
+                }
+                hook(j, share(at.saturating_sub(lo), hi - lo))
+            },
+            |time, b| {
+                if time >= lo && after.map_or(true, |a| time > a) && pred(b) {
+                    found = Some(time);
+                }
+                found.is_some()
+            },
+        );
+        match res {
+            Err(Stop::Aborted) if stopped => return Ok(None),
+            Err(e) => return Err(e),
+            Ok(()) => {}
+        }
+        if found.is_some() {
+            best.fetch_min(j, Ordering::Relaxed);
+        }
+        Ok(found)
+    };
+    let results: Vec<_> = if starts.len() == 1 {
+        vec![search(0)]
+    } else {
+        std::thread::scope(|sc| {
+            let search = &search;
+            let hs: Vec<_> = (0..starts.len()).map(|j| sc.spawn(move || search(j))).collect();
+            hs.into_iter().map(|h| h.join().unwrap_or(Err(Stop::Unreadable))).collect()
+        })
+    };
+    // The earliest stretch with a change decides; later failures do not matter then.
+    for r in results {
+        if let Some(t) = r? {
+            return Ok(Some(t));
+        }
+    }
+    Ok(None)
+}
+
+/// [`find`] on several threads.
+pub(crate) fn find_parallel(path: &Path, sig: Sig, t: u64, make: MakePred, parts: usize, hook: &(dyn Fn(f64) -> bool + Sync)) -> Result<Option<u64>, Stop> {
+    // Progress over both rounds: after `t`, then from the start.
+    let total = sig.end.max(1) as f64;
+    let first_len = sig.end.saturating_sub(t) as f64;
+    let shares: Vec<AtomicU64> = (0..parts.max(1)).map(|_| AtomicU64::new(0)).collect();
+    let shares = &shares;
+    let report = |base: f64, len: f64| {
+        move |j: usize, d: f64| {
+            shares[j].store(d.to_bits(), Ordering::Relaxed);
+            let mean: f64 = shares.iter().map(|x| f64::from_bits(x.load(Ordering::Relaxed))).sum::<f64>() / shares.len() as f64;
+            hook((base + mean * len) / total)
+        }
+    };
+    if let Some(found) = first_change(path, sig, t, sig.end, Some(t), make, parts, &report(0.0, first_len))? {
+        return Ok(Some(found));
+    }
+    for x in shares {
+        x.store(0, Ordering::Relaxed);
+    }
+    // Wrap around: the first match from the start.
+    first_change(path, sig, 0, t, None, make, parts, &report(first_len, t as f64))
+}
+
+/// The value test of [`find`]: values are compared in lower case.
+pub(crate) fn lower_case<'a>(pred: impl Fn(&str) -> bool + 'a) -> impl Fn(&[u8]) -> bool + 'a {
+    move |b: &[u8]| match std::str::from_utf8(b) {
+        Ok(v) if !v.bytes().any(|c| c.is_ascii_uppercase()) => pred(v),
+        _ => pred(&String::from_utf8_lossy(b).to_ascii_lowercase()),
+    }
 }
 
 /// Whether a value, displayed in `radix` with the Signal's type, reads `text` (case ignored).
@@ -296,11 +481,34 @@ impl SearchJob {
         if ctl.is_cancelled() {
             return Err(Cancelled);
         }
+        // Searches that may run to the end of the file are spread over a few threads.
+        let parts = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
+        let shares: Vec<AtomicU64> = (0..parts).map(|_| AtomicU64::new(0)).collect();
+        let by_part = |j: usize, d: f64| {
+            shares[j].store(d.to_bits(), Ordering::Relaxed);
+            let mean = shares.iter().map(|x| f64::from_bits(x.load(Ordering::Relaxed))).sum::<f64>() / parts as f64;
+            ctl.report(mean);
+            ctl.is_cancelled()
+        };
         let res = match &self.query {
-            Query::Edge { forward } => next_change(&mut r, self.sig, self.t, *forward, &mut hook),
+            Query::Edge { forward: true } => {
+                // Most often the next change is close: look there first.
+                let near = self.t.saturating_add((self.sig.end / 64).max(1));
+                match next_change_before(&mut r, self.sig, self.t, near, &mut hook) {
+                    Ok(None) if near < self.sig.end => {
+                        let any = || Box::new(|_: &[u8]| true) as Box<dyn Fn(&[u8]) -> bool>;
+                        first_change(&self.path, self.sig, near, self.sig.end, Some(self.t), &any, parts, &by_part)
+                    }
+                    other => other,
+                }
+            }
+            Query::Edge { forward: false } => next_change(&mut r, self.sig, self.t, false, &mut hook),
             Query::Value { text, radix } => {
-                let m = value_matcher(&self.db, self.type_id, text, *radix);
-                find(&mut r, self.sig, self.t, &m, &mut hook)
+                let make = || Box::new(lower_case(value_matcher(&self.db, self.type_id, text, *radix))) as Box<dyn Fn(&[u8]) -> bool + '_>;
+                find_parallel(&self.path, self.sig, self.t, &make, parts, &|d| {
+                    ctl.report(d);
+                    ctl.is_cancelled()
+                })
             }
         };
         match res {

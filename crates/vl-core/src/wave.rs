@@ -6,7 +6,14 @@ use std::path::{Path, PathBuf};
 use wellen::{simple, SignalRef, SignalValueRef, TimeTableIdx, VarRef};
 
 pub struct Waveform {
-    inner: simple::Waveform,
+    hier: wellen::Hierarchy,
+    /// Time table and loaded signal histories. Read at open for a VCD; for an FST only when a
+    /// signal must be loaded whole, as everything else reads the file around the times needed
+    /// (the time table of a long FST alone takes gigabytes).
+    body: Option<simple::Waveform>,
+    /// First and last time of the file.
+    start: u64,
+    end: u64,
     vars: HashMap<String, VarRef>,
     /// Variable paths in file order.
     order: Vec<String>,
@@ -28,11 +35,22 @@ pub struct Change {
 
 impl Waveform {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let inner = simple::read(path.as_ref())?;
         let is_fst = std::fs::File::open(path.as_ref())
             .map(|f| fst_reader::is_fst_file(&mut BufReader::new(f)))
             .unwrap_or(false);
-        let h = inner.hierarchy();
+        let (hier, body, start, end) = if is_fst {
+            let header = wellen::viewers::read_header_from_file(path.as_ref(), &wellen::LoadOptions::default())?;
+            let r = crate::search::open_reader(path.as_ref())
+                .ok_or_else(|| crate::Error::Other(format!("{}: cannot read the FST header", path.as_ref().display())))?;
+            let fh = r.get_header();
+            (header.hierarchy, None, fh.start_time, fh.end_time)
+        } else {
+            let inner = simple::read(path.as_ref())?;
+            let tt = inner.time_table();
+            let (start, end) = (tt.first().copied().unwrap_or(0), tt.last().copied().unwrap_or(0));
+            (inner.hierarchy().clone(), Some(inner), start, end)
+        };
+        let h = &hier;
         let mut vars = HashMap::new();
         let mut order = Vec::new();
         for v in h.all_vars() {
@@ -41,7 +59,7 @@ impl Waveform {
                 order.push(name);
             }
         }
-        Ok(Self { inner, vars, order, path: path.as_ref().to_path_buf(), is_fst, fst: None })
+        Ok(Self { hier, body, start, end, vars, order, path: path.as_ref().to_path_buf(), is_fst, fst: None })
     }
 
     pub fn var_paths(&self) -> impl Iterator<Item = &str> {
@@ -62,7 +80,7 @@ impl Waveform {
     /// Timescale of one time unit, in femtoseconds.
     pub fn timescale_fs(&self) -> u64 {
         use wellen::TimescaleUnit::*;
-        let Some(ts) = self.inner.hierarchy().timescale() else { return 1_000 };
+        let Some(ts) = self.hier.timescale() else { return 1_000 };
         let unit: u64 = match ts.unit {
             ZeptoSeconds | AttoSeconds | FemtoSeconds => 1,
             PicoSeconds => 1_000,
@@ -76,30 +94,32 @@ impl Waveform {
     }
 
     pub fn end_time(&self) -> u64 {
-        self.inner.time_table().last().copied().unwrap_or(0)
+        self.end
     }
 
     fn load(&mut self, path: &str) -> Option<wellen::SignalRef> {
         let sr = self.signal_ref(path)?;
         // wellen re-reads the file even for an empty request: only ask for what is missing.
-        if self.inner.get_signal(sr).is_none() {
-            self.inner.load_signals(&[sr]);
+        if !self.loaded(sr) {
+            self.body_mut()?.load_signals(&[sr]);
         }
         Some(sr)
     }
 
     /// Loads all of `paths` in one multi-threaded pass over the file.
     pub fn load_many(&mut self, paths: &[&str]) {
-        let h = self.inner.hierarchy();
+        let h = &self.hier;
         let mut missing: Vec<_> = paths
             .iter()
             .filter_map(|p| self.vars.get(*p).copied().or_else(|| self.slice(p).map(|s| s.0)).map(|v| h[v].signal_ref()))
-            .filter(|sr| self.inner.get_signal(*sr).is_none())
+            .filter(|sr| !self.loaded(*sr))
             .collect();
         missing.sort();
         missing.dedup();
         if !missing.is_empty() {
-            self.inner.load_signals_multi_threaded(&missing);
+            if let Some(b) = self.body_mut() {
+                b.load_signals_multi_threaded(&missing);
+            }
         }
     }
 
@@ -108,7 +128,7 @@ impl Waveform {
             Some(v) => *v,
             None => self.slice(path)?.0,
         };
-        Some(self.inner.hierarchy()[v].signal_ref())
+        Some(self.hier[v].signal_ref())
     }
 
     /// `x[i]` when the file has no variable of that name but a vector `x` whose bit `i` it is: a
@@ -122,7 +142,7 @@ impl Waveform {
         let (base, index) = path.strip_suffix(']')?.rsplit_once('[')?;
         let i: i64 = index.parse().ok()?;
         let v = *self.vars.get(base)?;
-        let h = self.inner.hierarchy();
+        let h = &self.hier;
         let len = h[v].length(h)? as i64;
         let (msb, lsb) = h[v].index().map(|x| (x.msb(), x.lsb())).unwrap_or((len - 1, 0));
         let off = if msb >= lsb { i - lsb } else { lsb - i };
@@ -137,8 +157,9 @@ impl Waveform {
         let (_, pos) = self.slice(path)?;
         let base = path[..path.rfind('[')?].to_string();
         let sr = self.load(&base)?;
-        let tt = self.inner.time_table();
-        let sig = self.inner.get_signal(sr)?;
+        let b = self.body.as_ref()?;
+        let tt = b.time_table();
+        let sig = b.get_signal(sr)?;
         let mut out: Vec<(u64, String)> = Vec::new();
         for (idx, v) in sig.iter_changes() {
             let time = tt[idx as usize];
@@ -170,7 +191,7 @@ impl Waveform {
         }
         let refs: Vec<Option<SignalRef>> = paths.iter().map(|p| self.signal_ref(p)).collect();
         let mut wanted: Vec<SignalRef> =
-            refs.iter().flatten().copied().filter(|sr| self.inner.get_signal(*sr).is_none()).collect();
+            refs.iter().flatten().copied().filter(|sr| !self.loaded(*sr)).collect();
         wanted.sort();
         wanted.dedup();
         let streamed = if wanted.is_empty() { Some(HashMap::new()) } else { self.fst_values_at(&wanted, time) };
@@ -237,12 +258,24 @@ impl Waveform {
         }
         let sr = self.signal_ref(path)?;
         // Not loaded: an FST file is scanned over the window without keeping the history.
-        if self.inner.get_signal(sr).is_none() {
+        if !self.loaded(sr) {
             if let Some(w) = self.fst_window(sr, t0, t1, min_dt) {
                 return Some(w);
             }
         }
         self.window_loaded(path, t0, t1, min_dt)
+    }
+
+    fn loaded(&self, sr: SignalRef) -> bool {
+        self.body.as_ref().is_some_and(|b| b.get_signal(sr).is_some())
+    }
+
+    /// The body, read now if it was not (an FST's, on the first whole load).
+    fn body_mut(&mut self) -> Option<&mut simple::Waveform> {
+        if self.body.is_none() {
+            self.body = simple::read(&self.path).ok();
+        }
+        self.body.as_mut()
     }
 
     fn open_fst(&mut self) -> Option<&mut crate::search::Reader> {
@@ -268,8 +301,9 @@ impl Waveform {
 
     fn window_loaded(&mut self, path: &str, t0: u64, t1: u64, min_dt: u64) -> Option<Vec<Change>> {
         let sr = self.load(path)?;
-        let tt = self.inner.time_table();
-        let sig = self.inner.get_signal(sr)?;
+        let b = self.body.as_ref()?;
+        let tt = b.time_table();
+        let sig = b.get_signal(sr)?;
         let ti = sig.time_indices();
         let time_of = |k: usize| tt[ti[k] as usize];
         // Index of the first change after `t`.
@@ -279,28 +313,21 @@ impl Waveform {
             // With delta cycles, the last value at a time step is the settled one.
             Some(bits(sig.get_value_at(&off, off.elements - 1)))
         };
-        let mut out = Vec::new();
+        let mut d = Decimator::new(t0, min_dt);
         let mut k = after(t0).saturating_sub(1);
-        if ti.is_empty() || time_of(k) > t1 {
-            return Some(out);
-        }
         while k < ti.len() && time_of(k) <= t1 {
             let t = time_of(k);
-            let next = after(t);
-            // Changes past the window do not count.
-            let dense_end = after((t + min_dt.max(1) - 1).min(t1));
-            let dense = min_dt > 1 && dense_end > next;
-            out.push(Change { time: t.max(t0), bits: value(k)?, dense });
-            if dense {
-                // The band ends at the run's last change; its value holds from there.
-                let last = dense_end - 1;
-                out.push(Change { time: time_of(last).max(t0), bits: value(last)?, dense: false });
-                k = dense_end;
+            d.change(t, value(k)?.as_bytes());
+            // Only a bucket's first and last changes count: skip to the last.
+            let last = after(d.bucket_end(t).min(t1)).saturating_sub(1);
+            if t > t0 && last > k {
+                d.change(time_of(last), value(last)?.as_bytes());
+                k = last + 1;
             } else {
-                k = next;
+                k += 1;
             }
         }
-        Some(out)
+        Some(d.finish())
     }
 
     /// Value at `time` (the last change at or before it).
@@ -310,14 +337,21 @@ impl Waveform {
             let k = h.partition_point(|(t, _)| *t <= time);
             return (k > 0).then(|| h[k - 1].1.clone());
         }
+        let sr = self.signal_ref(path)?;
+        if !self.loaded(sr) {
+            if let Some(mut v) = self.fst_values_at(&[sr], time) {
+                return v.remove(&sr).flatten();
+            }
+        }
         let sr = self.load(path)?;
-        let tt = self.inner.time_table();
+        let b = self.body.as_ref()?;
+        let tt = b.time_table();
         let idx = match tt.binary_search(&time) {
             Ok(i) => i,
             Err(0) => return None,
             Err(i) => i - 1,
         } as TimeTableIdx;
-        let sig = self.inner.get_signal(sr)?;
+        let sig = b.get_signal(sr)?;
         let off = sig.get_offset(idx)?;
         // With delta cycles, the last value at a time step is the settled one.
         Some(bits(sig.get_value_at(&off, off.elements - 1)))
@@ -335,14 +369,15 @@ impl Waveform {
             };
         }
         let sr = self.signal_ref(path)?;
-        if self.inner.get_signal(sr).is_none() {
+        if !self.loaded(sr) {
             if let Some(found) = self.fst_next_change(sr, t, forward) {
                 return found;
             }
         }
         let sr = self.load(path)?;
-        let tt = self.inner.time_table();
-        let ti = self.inner.get_signal(sr)?.time_indices();
+        let b = self.body.as_ref()?;
+        let tt = b.time_table();
+        let ti = b.get_signal(sr)?.time_indices();
         let time_of = |k: usize| tt[ti[k] as usize];
         if forward {
             let k = ti.partition_point(|&i| tt[i as usize] <= t);
@@ -361,14 +396,15 @@ impl Waveform {
             return hits().find(|&x| x > t).or_else(|| hits().next());
         }
         let sr = self.signal_ref(path)?;
-        if self.inner.get_signal(sr).is_none() {
+        if !self.loaded(sr) {
             if let Some(found) = self.fst_find(sr, t, &pred) {
                 return found;
             }
         }
         let sr = self.load(path)?;
-        let tt = self.inner.time_table();
-        let sig = self.inner.get_signal(sr)?;
+        let b = self.body.as_ref()?;
+        let tt = b.time_table();
+        let sig = b.get_signal(sr)?;
         let mut first = None;
         for (idx, v) in sig.iter_changes() {
             let time = tt[idx as usize];
@@ -387,8 +423,7 @@ impl Waveform {
         if !self.is_fst {
             return None;
         }
-        let tt = self.inner.time_table();
-        Some(crate::search::Sig { idx: sr.index(), start: tt.first().copied().unwrap_or(0), end: self.end_time() })
+        Some(crate::search::Sig { idx: sr.index(), start: self.start, end: self.end })
     }
 
     /// A signal of the file that is not loaded: searches read it from the file.
@@ -396,7 +431,7 @@ impl Waveform {
         if self.slice(path).is_some() {
             return None;
         }
-        self.signal_ref(path).filter(|sr| self.inner.get_signal(*sr).is_none())
+        self.signal_ref(path).filter(|sr| !self.loaded(*sr))
     }
 
     pub(crate) fn path(&self) -> &Path {
@@ -443,8 +478,9 @@ impl Waveform {
             return Some(out);
         }
         let sr = self.load(path)?;
-        let tt = self.inner.time_table().to_vec();
-        let sig = self.inner.get_signal(sr)?;
+        let b = self.body.as_ref()?;
+        let tt = b.time_table();
+        let sig = b.get_signal(sr)?;
         let mut out: Vec<Change> = Vec::new();
         for (idx, val) in sig.iter_changes() {
             let time = tt[idx as usize];
@@ -469,69 +505,100 @@ fn bits(v: SignalValueRef<'_>) -> String {
     }
 }
 
-/// Builds the entries of [`Waveform::window`] from changes in time order: the value in effect at
-/// `t0`, then each change, where changes closer than `min_dt` form one dense run followed by the
-/// value it settles to.
-#[derive(Default)]
+/// Builds the entries of [`Waveform::window`] from changes in time order. Time after `t0` is cut
+/// into buckets of `min_dt` (one pixel); a bucket with changes at more than one time becomes one
+/// dense entry followed by the value it settles to, so a window holds at most two entries per
+/// pixel. The first bucket starts with the value in effect at `t0`.
+///
+/// Buckets depend on nothing but their own changes, so a window can be built in parts, each from
+/// a bucket boundary on ([`Self::part`]), and the parts joined.
 pub(crate) struct Decimator {
     t0: u64,
     min_dt: u64,
+    /// For a part: changes before this time belong to the parts before.
+    from: Option<u64>,
     out: Vec<Change>,
-    /// Current run: its first time, the settled value at that time, the last time and value.
-    run: Option<(u64, String, u64, Vec<u8>)>,
-    /// Value in effect at `t0`, before the window's changes start.
+    run: Option<Run>,
+    /// Value in effect at `t0` (time and value), until a later change.
     before: Option<(u64, Vec<u8>)>,
+}
+
+/// The changes of one bucket so far.
+struct Run {
+    bucket: u64,
+    /// First time and the settled value then (the last delta of that time step).
+    first_t: u64,
+    first: String,
+    last_t: u64,
+    last: Vec<u8>,
 }
 
 impl Decimator {
     pub(crate) fn new(t0: u64, min_dt: u64) -> Self {
-        Decimator { t0, min_dt: min_dt.max(1), ..Default::default() }
+        Decimator { t0, min_dt: min_dt.max(1), from: None, out: Vec::new(), run: None, before: None }
+    }
+
+    /// The part of the window of `t0` and `min_dt` from `from`, a bucket boundary after `t0`.
+    pub(crate) fn part(t0: u64, min_dt: u64, from: u64) -> Self {
+        Decimator { from: Some(from), ..Self::new(t0, min_dt) }
+    }
+
+    /// Where the bucket holding `t` ends (its last time).
+    pub(crate) fn bucket_end(&self, t: u64) -> u64 {
+        if t <= self.t0 {
+            return self.t0 + self.min_dt - 1;
+        }
+        self.t0 + ((t - self.t0) / self.min_dt + 1) * self.min_dt - 1
     }
 
     pub(crate) fn change(&mut self, t: u64, b: &[u8]) {
-        if t <= self.t0 {
+        if let Some(from) = self.from {
+            if t < from {
+                return;
+            }
+        } else if t <= self.t0 {
             let v = self.before.get_or_insert((t, Vec::new()));
             v.0 = t;
             v.1.clear();
             v.1.extend_from_slice(b);
             return;
         }
-        self.flush_before();
+        self.take_before();
+        let bucket = (t - self.t0) / self.min_dt;
         match &mut self.run {
-            Some((start, first, last_t, last_v)) if t < *start + self.min_dt => {
-                // Same time step (delta cycle): the first entry keeps the settled value.
-                if t == *start {
-                    *first = text(b);
+            Some(r) if r.bucket == bucket => {
+                if t == r.first_t {
+                    r.first = text(b);
                 }
-                *last_t = t;
-                last_v.clear();
-                last_v.extend_from_slice(b);
+                r.last_t = t;
+                r.last.clear();
+                r.last.extend_from_slice(b);
             }
             _ => {
                 self.flush_run();
-                self.run = Some((t, text(b), t, b.to_vec()));
+                self.run = Some(Run { bucket, first_t: t, first: text(b), last_t: t, last: b.to_vec() });
             }
         }
     }
 
-    fn flush_before(&mut self) {
+    /// The value in effect at `t0` opens the first bucket.
+    fn take_before(&mut self) {
         if let Some((t, v)) = self.before.take() {
-            // The run is measured from the change's own time; it is drawn from `t0`.
-            self.run = Some((t, text(&v), t, v));
+            self.run = Some(Run { bucket: 0, first_t: t, first: text(&v), last_t: t, last: v });
         }
     }
 
     fn flush_run(&mut self) {
-        let Some((start, first, last_t, last_v)) = self.run.take() else { return };
-        let dense = last_t != start;
-        self.out.push(Change { time: start.max(self.t0), bits: first, dense });
+        let Some(r) = self.run.take() else { return };
+        let dense = r.last_t != r.first_t;
+        self.out.push(Change { time: r.first_t.max(self.t0), bits: r.first, dense });
         if dense {
-            self.out.push(Change { time: last_t.max(self.t0), bits: text(&last_v), dense: false });
+            self.out.push(Change { time: r.last_t.max(self.t0), bits: text(&r.last), dense: false });
         }
     }
 
     pub(crate) fn finish(mut self) -> Vec<Change> {
-        self.flush_before();
+        self.take_before();
         self.flush_run();
         self.out
     }
