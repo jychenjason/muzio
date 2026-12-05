@@ -1,0 +1,7 @@
+/build/
+/target/
+**/node_modules/
+*.db
+golden/**/sim.fst
+golden/**/sim.vcd
+golden/**/obj_dir/
