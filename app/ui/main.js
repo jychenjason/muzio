@@ -297,18 +297,42 @@ async function addSignal(id) {
   if (!row) return;
   // An unpacked array adds its elements.
   if (row.elements.length && !row.bound) { for (const e of row.elements) await addSignal(e); return; }
-  const track = await call("track", { signal: id, radix: st.radix });
-  st.tracks.push({ row, track, expanded: false, fields: null });
+  const track = await call("track", { signal: id, radix: st.radix, view: viewReq() });
+  st.tracks.push({ row, track, expanded: false, fields: null, value: null });
+  await refreshValues();
   renderWaveRows();
   status(row.bound ? `Added ${row.path}` : `${row.path} is Unbound: no data in the Waveform File`);
 }
 
+/// The window the waveform shows, at its pixel resolution; tracks are fetched for it.
+function viewReq() {
+  const px = Math.max(1, Math.round($("wave-canvas-wrap").clientWidth || 1000));
+  return { t0: Math.max(0, Math.floor(st.view.t0)), t1: Math.ceil(st.view.t1), px };
+}
+
 async function refetchTracks() {
-  for (const t of st.tracks) {
-    t.track = await call("track", { signal: t.row.id, radix: st.radix });
-    if (t.fields) t.fields = await call("struct_tracks", { signal: t.row.id, radix: st.radix });
-  }
+  const view = viewReq();
+  await Promise.all(st.tracks.map(async (t) => {
+    t.track = await call("track", { signal: t.row.id, radix: st.radix, view });
+    if (t.fields) t.fields = await call("struct_tracks", { signal: t.row.id, radix: st.radix, view });
+  }));
+  await refreshValues();
   renderWaveRows();
+}
+
+/// Values at the Cursor for the value column (the Cursor may lie outside the drawn window).
+async function refreshValues() {
+  if (!st.tracks.length) return;
+  const vals = await call("values_at", { signals: st.tracks.map((t) => t.row.id), time: Math.round(st.cursor), radix: st.radix });
+  st.tracks.forEach((t, i) => (t.value = vals[i]));
+}
+
+// Redraw at once with the data at hand; fetch the new window once the view settles.
+let refetchTimer = null;
+function viewChanged() {
+  drawWaves();
+  clearTimeout(refetchTimer);
+  refetchTimer = setTimeout(refetchTracks, 40);
 }
 
 /// Flattened visible rows: tracks, plus struct fields of expanded tracks.
@@ -352,7 +376,7 @@ function renderWaveRows() {
     names.appendChild(n);
     const v = document.createElement("div");
     v.className = "row" + (sel ? " selected" : "");
-    v.textContent = valueAt(r.changes, st.cursor)?.text ?? "";
+    v.textContent = r.field ? (valueAt(r.changes, st.cursor)?.text ?? "") : (r.t.value ?? "");
     vals.appendChild(v);
   }
   drawWaves();
@@ -360,7 +384,7 @@ function renderWaveRows() {
 
 async function toggleStruct(ti) {
   const t = st.tracks[ti];
-  if (!t.fields) t.fields = await call("struct_tracks", { signal: t.row.id, radix: st.radix });
+  if (!t.fields) t.fields = await call("struct_tracks", { signal: t.row.id, radix: st.radix, view: viewReq() });
   t.expanded = !t.expanded;
   renderWaveRows();
 }
@@ -396,13 +420,19 @@ function drawWaves() {
       const b = Math.min(k + 1 < ch.length ? xOf(ch[k + 1].time, w) : xOf(st.info.end_time, w), w + 2);
       if (b < 0 || a > w) continue;
       const bits = ch[k].bits;
+      if (ch[k].dense) {
+        // More transitions than pixels: a filled band.
+        ctx.fillStyle = color("--wave") + "66";
+        ctx.fillRect(a, y0, Math.max(1, b - a), y1 - y0);
+        continue;
+      }
       const unk = /[xX]/.test(bits) ? "--x" : /[zZ]/.test(bits) ? "--z" : null;
       ctx.strokeStyle = color(unk || "--wave");
       ctx.beginPath();
       if (r.width === 1 && !unk) {
         const y = bits === "1" ? y0 : y1;
         ctx.moveTo(a, y); ctx.lineTo(b, y);
-        if (k + 1 < ch.length && ch[k + 1].bits !== bits) { const yn = ch[k + 1].bits === "1" ? y0 : y1; ctx.lineTo(b, yn); }
+        if (k + 1 < ch.length && !ch[k + 1].dense && ch[k + 1].bits !== bits) { const yn = ch[k + 1].bits === "1" ? y0 : y1; ctx.lineTo(b, yn); }
         ctx.stroke();
       } else {
         const s = Math.min(3, (b - a) / 2);
@@ -445,10 +475,22 @@ function drawRuler() {
   vline(ctx, xOf(st.cursor, w), 22);
 }
 
-function setCursor(t) {
+async function setCursor(t) {
   st.cursor = Math.max(0, Math.min(st.info?.end_time ?? 0, Math.round(t)));
+  drawWaves();
+  await refreshValues();
   renderWaveRows();
   if (st.sync.cursor) refreshAnnotations();
+}
+
+/// Keeps the Cursor visible after a jump.
+function revealCursor() {
+  const span = st.view.t1 - st.view.t0;
+  if (st.cursor < st.view.t0 || st.cursor > st.view.t1) {
+    st.view.t0 = Math.max(0, st.cursor - span / 2);
+    st.view.t1 = st.view.t0 + span;
+    viewChanged();
+  }
 }
 
 function zoom(factor, center) {
@@ -458,7 +500,7 @@ function zoom(factor, center) {
   const r = (c - st.view.t0) / span;
   st.view.t0 = Math.max(0, c - r * ns);
   st.view.t1 = st.view.t0 + ns;
-  drawWaves();
+  viewChanged();
 }
 
 $("wave-canvas").addEventListener("mousedown", (e) => {
@@ -480,28 +522,26 @@ $("wave-canvas").addEventListener("wheel", (e) => {
     const d = (e.deltaY / 400) * span;
     st.view.t0 = Math.max(0, st.view.t0 + d);
     st.view.t1 = st.view.t0 + span;
-    drawWaves();
+    viewChanged();
   }
 }, { passive: false });
 $("zoom-in").onclick = () => zoom(0.5);
 $("zoom-out").onclick = () => zoom(2);
-$("zoom-fit").onclick = () => { st.view = { t0: 0, t1: Math.max(1, st.info?.end_time ?? 1) }; drawWaves(); };
+$("zoom-fit").onclick = () => { st.view = { t0: 0, t1: Math.max(1, st.info?.end_time ?? 1) }; viewChanged(); };
 
 function selectedTrack() { const i = [...st.selectedRows][0]; return i === undefined ? null : st.tracks[i]; }
-$("edge-next").onclick = () => {
+async function jumpEdge(forward) {
   const t = selectedTrack(); if (!t) return;
-  const c = t.track.changes.find((c) => c.time > st.cursor); if (c) setCursor(c.time);
-};
-$("edge-prev").onclick = () => {
-  const t = selectedTrack(); if (!t) return;
-  const c = [...t.track.changes].reverse().find((c) => c.time < st.cursor); if (c) setCursor(c.time);
-};
-$("value-search").addEventListener("keydown", (e) => {
+  const time = await call("next_change", { signal: t.row.id, time: Math.round(st.cursor), forward });
+  if (time != null) { await setCursor(time); revealCursor(); }
+}
+$("edge-next").onclick = () => jumpEdge(true);
+$("edge-prev").onclick = () => jumpEdge(false);
+$("value-search").addEventListener("keydown", async (e) => {
   if (e.key !== "Enter") return;
-  const t = selectedTrack(); const q = e.target.value.trim().toLowerCase(); if (!t || !q) return;
-  const c = t.track.changes.find((c) => c.time > st.cursor && c.text.toLowerCase() === q)
-    ?? t.track.changes.find((c) => c.text.toLowerCase() === q);
-  if (c) setCursor(c.time); else status(`"${q}" not found in ${t.row.path}`);
+  const t = selectedTrack(); const q = e.target.value.trim(); if (!t || !q) return;
+  const time = await call("find_value", { signal: t.row.id, time: Math.round(st.cursor), text: q, radix: st.radix });
+  if (time != null) { await setCursor(time); revealCursor(); } else status(`"${q}" not found in ${t.row.path}`);
 });
 function removeSelected() {
   st.tracks = st.tracks.filter((_, i) => !st.selectedRows.has(i));
@@ -702,7 +742,7 @@ $("diag-link").onclick = async (e) => {
   $("diag-list").innerHTML = list.map((d) => `<div class="diag-${d.severity}">${esc(d.severity)}: ${d.loc ? esc(`${d.loc.file}:${d.loc.line}: `) : ""}${esc(d.message)}</div>`).join("");
   $("diag-dialog").showModal();
 };
-window.addEventListener("resize", () => drawWaves());
+window.addEventListener("resize", () => viewChanged());
 
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
 

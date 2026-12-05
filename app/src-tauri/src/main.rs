@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use tauri::State;
-use vl_core::session::{Annotation, Children, ScopeSource, SignalTarget, Track, TrackChange};
+use vl_core::session::{Annotation, Children, ScopeSource, SignalTarget, Track, TrackChange, View};
 use vl_core::value::Radix;
 use vl_core::{ScopeBindingRule, Session};
 
@@ -205,13 +205,28 @@ fn annotations(app: State<App>, scope: i64, time: u64, radix: Radix) -> CmdResul
 }
 
 #[tauri::command]
-fn track(app: State<App>, signal: i64, radix: Radix) -> CmdResult<Track> {
-    with(&app, |l| l.session.track(signal, radix).map_err(err))
+fn track(app: State<App>, signal: i64, radix: Radix, view: View) -> CmdResult<Track> {
+    with(&app, |l| l.session.track(signal, radix, view).map_err(err))
 }
 
 #[tauri::command]
-fn struct_tracks(app: State<App>, signal: i64, radix: Radix) -> CmdResult<Vec<(String, Vec<TrackChange>)>> {
-    with(&app, |l| l.session.struct_tracks(signal, radix).map_err(err))
+fn struct_tracks(app: State<App>, signal: i64, radix: Radix, view: View) -> CmdResult<Vec<(String, Vec<TrackChange>)>> {
+    with(&app, |l| l.session.struct_tracks(signal, radix, view).map_err(err))
+}
+
+#[tauri::command]
+fn values_at(app: State<App>, signals: Vec<i64>, time: u64, radix: Radix) -> CmdResult<Vec<Option<String>>> {
+    with(&app, |l| Ok(l.session.values_at(&signals, time, radix)))
+}
+
+#[tauri::command]
+fn next_change(app: State<App>, signal: i64, time: u64, forward: bool) -> CmdResult<Option<u64>> {
+    with(&app, |l| Ok(l.session.next_change(signal, time, forward)))
+}
+
+#[tauri::command]
+fn find_value(app: State<App>, signal: i64, time: u64, text: String, radix: Radix) -> CmdResult<Option<u64>> {
+    with(&app, |l| Ok(l.session.find_value(signal, time, &text, radix)))
 }
 
 #[tauri::command]
@@ -288,6 +303,9 @@ fn main() {
             annotations,
             track,
             struct_tracks,
+            values_at,
+            next_change,
+            find_value,
             signal_row,
             signal_target,
             wave_target,

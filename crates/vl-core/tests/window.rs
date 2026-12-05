@@ -1,0 +1,55 @@
+mod common;
+use vl_core::Waveform;
+
+fn wave() -> Waveform {
+    Waveform::open(common::golden_wave("basic", "fst")).unwrap()
+}
+
+#[test]
+fn window_starts_with_the_value_in_effect() {
+    let mut w = wave();
+    let all = w.changes("tb_top.u_dut.state", 0, w.end_time()).unwrap();
+    let t0 = (all[1].time + all[2].time) / 2; // between two changes
+    let win = w.window("tb_top.u_dut.state", t0, w.end_time(), 0).unwrap();
+    assert_eq!(win[0].time, t0);
+    assert_eq!(win[0].bits, all[1].bits);
+    assert_eq!(win[1..].iter().map(|c| c.time).collect::<Vec<_>>(), all[2..].iter().map(|c| c.time).collect::<Vec<_>>());
+    assert!(win.iter().all(|c| !c.dense));
+}
+
+#[test]
+fn window_collapses_changes_closer_than_one_pixel() {
+    let mut w = wave();
+    let end = w.end_time();
+    // clk toggles every 5 time units; at 20 units per pixel every pixel holds several edges.
+    let win = w.window("tb_top.clk", 0, end, 20).unwrap();
+    // A dense band plus the value it settles to: at most two entries per pixel.
+    assert!(win.len() <= 2 * (end / 20 + 2) as usize, "{} entries", win.len());
+    assert!(win.iter().any(|c| c.dense));
+    // Exact again when zoomed in.
+    let fine = w.window("tb_top.clk", 0, 40, 1).unwrap();
+    assert!(fine.iter().all(|c| !c.dense));
+    assert_eq!(fine.len(), w.changes("tb_top.clk", 0, 40).unwrap().len());
+}
+
+#[test]
+fn values_at_loads_many_signals_at_once() {
+    let mut w = wave();
+    let paths = ["tb_top.clk", "tb_top.u_dut.state", "tb_top.u_bus.pkt"];
+    let v = w.values_at(&paths, 0);
+    assert_eq!(v.len(), 3);
+    assert!(v.iter().all(Option::is_some));
+}
+
+#[test]
+fn dense_run_is_followed_by_the_settled_value() {
+    let mut w = wave();
+    let end = w.end_time();
+    // rst_n: 0 at time 0, 1 at time 12, then stable. At a coarse resolution both changes fall in
+    // the first pixel; the rest of the track must be the stable 1, not more of the dense band.
+    let win = w.window("tb_top.rst_n", 0, end, 20).unwrap();
+    let last = win.last().unwrap();
+    assert!(!last.dense, "{win:?}");
+    assert_eq!(last.bits, "1");
+    assert!(last.time <= 20);
+}

@@ -68,6 +68,23 @@ pub struct TrackChange {
     pub time: u64,
     pub bits: String,
     pub text: String,
+    /// More changes follow before the next entry than one pixel can show.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dense: bool,
+}
+
+/// The part of the waveform the UI draws: a time window at a pixel resolution.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+pub struct View {
+    pub t0: u64,
+    pub t1: u64,
+    pub px: u64,
+}
+
+impl View {
+    fn min_dt(&self) -> u64 {
+        (self.t1.saturating_sub(self.t0) / self.px.max(1)).max(1)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -192,6 +209,8 @@ impl Session {
             }
         }
         let Some(wave) = self.wave.as_mut() else { return vec![] };
+        let paths: Vec<&str> = ids.iter().filter_map(|id| self.binding.wave_path(*id)).collect();
+        wave.load_many(&paths);
         let mut out = Vec::new();
         for id in ids {
             let g = self.db.signal(id).unwrap();
@@ -205,23 +224,38 @@ impl Session {
         out
     }
 
-    pub fn track(&mut self, signal: SignalId, radix: Radix) -> Result<Track> {
+    /// The changes of `signal` to draw in `view`.
+    pub fn track(&mut self, signal: SignalId, radix: Radix, view: View) -> Result<Track> {
         let g = self.db.signal(signal).ok_or_else(|| Error::Other(format!("no signal {signal}")))?;
         let wave_path = self.binding.wave_path(signal).map(str::to_string);
         let mut changes = Vec::new();
         if let (Some(wp), Some(wave)) = (&wave_path, self.wave.as_mut()) {
-            let end = wave.end_time();
-            for c in wave.changes(wp, 0, end).unwrap_or_default() {
+            for c in wave.window(wp, view.t0, view.t1, view.min_dt()).unwrap_or_default() {
                 let text = value::format(&c.bits, radix, &self.db, g.type_id);
-                changes.push(TrackChange { time: c.time, bits: c.bits, text });
+                changes.push(TrackChange { time: c.time, bits: c.bits, text, dense: c.dense });
             }
         }
         Ok(Track { signal, path: g.path.clone(), wave_path, width: g.width, changes })
     }
 
+    /// Values of `signals` at `time` (`None` for Unbound ones).
+    pub fn values_at(&mut self, signals: &[SignalId], time: u64, radix: Radix) -> Vec<Option<String>> {
+        let Some(wave) = self.wave.as_mut() else { return vec![None; signals.len()] };
+        let paths: Vec<&str> = signals.iter().filter_map(|id| self.binding.wave_path(*id)).collect();
+        wave.load_many(&paths);
+        signals
+            .iter()
+            .map(|id| {
+                let g = self.db.signal(*id)?;
+                let bits = wave.value_at(self.binding.wave_path(*id)?, time)?;
+                Some(value::format(&bits, radix, &self.db, g.type_id))
+            })
+            .collect()
+    }
+
     /// Struct fields of a struct-typed Signal at each change, as separate tracks keyed by field name.
-    pub fn struct_tracks(&mut self, signal: SignalId, radix: Radix) -> Result<Vec<(String, Vec<TrackChange>)>> {
-        let parent = self.track(signal, Radix::Bin)?;
+    pub fn struct_tracks(&mut self, signal: SignalId, radix: Radix, view: View) -> Result<Vec<(String, Vec<TrackChange>)>> {
+        let parent = self.track(signal, Radix::Bin, view)?;
         let Some(tid) = self.db.signal(signal).and_then(|g| g.type_id) else { return Ok(vec![]) };
         let mut fields: Vec<(String, Vec<TrackChange>)> = Vec::new();
         for c in &parent.changes {
@@ -231,12 +265,25 @@ impl Session {
                 }
                 let text = value::format(&bits, radix, &self.db, ft);
                 let list = &mut fields[i].1;
-                if list.last().map_or(true, |l| l.bits != bits) {
-                    list.push(TrackChange { time: c.time, bits, text });
+                if c.dense || list.last().map_or(true, |l| l.bits != bits) {
+                    list.push(TrackChange { time: c.time, bits, text, dense: c.dense });
                 }
             }
         }
         Ok(fields)
+    }
+
+    pub fn next_change(&mut self, signal: SignalId, t: u64, forward: bool) -> Option<u64> {
+        let wp = self.binding.wave_path(signal)?;
+        self.wave.as_mut()?.next_change(wp, t, forward)
+    }
+
+    /// Next time after `t` where `signal` shows `text` (as displayed, case-insensitive).
+    pub fn find_value(&mut self, signal: SignalId, t: u64, text: &str, radix: Radix) -> Option<u64> {
+        let g = self.db.signal(signal)?;
+        let wp = self.binding.wave_path(signal)?;
+        let (db, want) = (&self.db, text.trim().to_lowercase());
+        self.wave.as_mut()?.find(wp, t, |bits| value::format(bits, radix, db, g.type_id).to_lowercase() == want)
     }
 
     pub fn signal_target(&self, signal: SignalId) -> Option<SignalTarget> {

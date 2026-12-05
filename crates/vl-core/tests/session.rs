@@ -1,6 +1,11 @@
 mod common;
+use vl_core::session::View;
 use vl_core::value::Radix;
 use vl_core::Session;
+
+fn all(s: &Session) -> View {
+    View { t0: 0, t1: s.end_time(), px: s.end_time() }
+}
 
 fn session() -> Session {
     Session::open(common::golden_db("basic"), Some(&common::golden_wave("basic", "fst")), vec![]).unwrap()
@@ -46,7 +51,8 @@ fn annotations_show_values_at_cursor() {
 fn unbound_signal_has_empty_track() {
     let mut s = session();
     let g = s.db.signal_by_path("tb_top.u_dut.g_stage[0].g").unwrap().id;
-    let t = s.track(g, Radix::Hex).unwrap();
+    let v = all(&s);
+    let t = s.track(g, Radix::Hex, v).unwrap();
     assert!(t.wave_path.is_none() && t.changes.is_empty());
 }
 
@@ -64,7 +70,8 @@ fn wave_path_through_interface_port_jumps_to_interface_declaration() {
 fn struct_track_splits_fields() {
     let mut s = session();
     let pkt = s.db.signal_by_path("tb_top.u_bus.pkt").unwrap().id;
-    let fields = s.struct_tracks(pkt, Radix::Dec).unwrap();
+    let v = all(&s);
+    let fields = s.struct_tracks(pkt, Radix::Dec, v).unwrap();
     assert_eq!(fields.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["tag", "data"]);
     assert_eq!(fields[0].1.last().unwrap().text, "7");
 }
@@ -94,4 +101,25 @@ fn packages_are_scopes_under_the_virtual_top() {
     assert_eq!(pkg.parent, Some(s.db.virtual_top().id));
     // The design Tops come first.
     assert_eq!(s.db.scope(s.db.virtual_top().children[0]).unwrap().path, "tb_top");
+}
+
+#[test]
+fn values_at_formats_with_types() {
+    let mut s = session();
+    let ids: Vec<_> = ["tb_top.u_dut.state", "tb_top.u_dut.g_stage[0].g"].iter().map(|p| s.db.signal_by_path(p).unwrap().id).collect();
+    let v = s.values_at(&ids, 0, Radix::Hex);
+    assert_eq!(v, [Some("IDLE".to_string()), None]);
+}
+
+#[test]
+fn edge_and_value_search() {
+    let mut s = session();
+    let state = s.db.signal_by_path("tb_top.u_dut.state").unwrap().id;
+    let load = s.find_value(state, 0, "load", Radix::Hex).unwrap();
+    assert_eq!(s.next_change(state, load, false).unwrap() < load, true);
+    let next = s.next_change(state, load, true).unwrap();
+    assert_eq!(s.values_at(&[state], next, Radix::Hex)[0].as_deref(), Some("RUN"));
+    // Wraps around to the first match.
+    let end = s.end_time();
+    assert_eq!(s.find_value(state, end, "load", Radix::Hex), Some(load));
 }
