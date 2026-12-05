@@ -303,6 +303,29 @@ test("Snap to changes puts the Cursor on the clicked signal's nearest change", a
   await until(() => Math.abs(st.cursor - near) <= 1, "Snap off again");
 });
 
+test("a narrow left column keeps its panes inside it, clear of the source", async () => {
+  click(qa("#tree .node").find((e) => e.textContent.includes("u_dut")));
+  await until(() => qa("#signals .sigrow").length > 0, "signals");
+  for (const w of [260, LAYOUT["--left-w"].min]) {
+    applySize("--left-w", w);
+    await sleep(50);
+    const L = q("#left").getBoundingClientRect();
+    eq(Math.round(q("#source-pane").getBoundingClientRect().left), Math.round(L.right), `source starts where the left column ends (${w})`);
+    for (const el of [...q("#left").children, q("#sig-kinds"), q("#sig-filter")]) {
+      if (el.classList.contains("splitter")) continue;
+      const r = el.getBoundingClientRect();
+      assert(r.right <= L.right + 0.5, `${el.id || el.className} ends at ${r.right}, past the left column's ${L.right} (width ${w})`);
+    }
+  }
+  // The border's handle is still there on both sides of the border.
+  const L = q("#left").getBoundingClientRect(), y = L.top + 100;
+  for (const dx of [-2, 2]) {
+    const el = document.elementFromPoint(L.right + dx, y);
+    assert(el?.classList.contains("splitter"), `handle at ${dx} px from the border (is ${el?.tagName}#${el?.id}.${el?.className})`);
+  }
+  resetSize("--left-w");
+});
+
 test("cleanup: settings back to defaults, muzio.rc removed", async () => {
   const keys = Object.keys(await rc());
   await window.__TAURI__.core.invoke("save_rc", { dir: st.lastReq.cwd, values: Object.fromEntries(keys.map((k) => [k, null])) });

@@ -22,7 +22,7 @@ button:hover { border-color: var(--accent); }
 #toolbar > #title { margin-left: auto; color: var(--dim); flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
 #stale { background: #5a4310; padding: 4px 8px; }
 main { display: grid; grid-template-columns: var(--left-w) minmax(0, 1fr); min-height: 0; }
-#left { display: grid; grid-template-rows: auto var(--tree-h) auto auto minmax(0, 1fr); min-height: 0; border-right: 1px solid var(--line); position: relative; }
+#left { display: grid; grid-template-rows: auto var(--tree-h) auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; border-right: 1px solid var(--line); position: relative; }
 .pane-title { padding: 3px 8px; background: var(--panel); color: var(--dim); border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
 .pane-title button { margin-left: auto; padding: 0 6px; }
 #tree, #signals, #source { overflow: auto; min-height: 0; }
@@ -156,3 +156,9 @@ body.zooming, body.zooming * { cursor: col-resize !important; user-select: none 
 
 .about { display: flex; align-items: center; gap: 8px; }
 .about img { border-radius: 6px; }
+
+/* The left column keeps to its width: what does not fit is cut (titles) or scrolls (lists). */
+#signals-title { min-width: 0; white-space: nowrap; }
+#signals-scope { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+#signals-title .pane-menu { flex: none; }
+#signals-filter input { min-width: 0; box-sizing: border-box; }
