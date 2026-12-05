@@ -943,11 +943,18 @@ $("bind-dialog").addEventListener("close", async () => {
 // ---------- automatic reload when the simulation rewrites the Waveform File ----------
 let loadedStamp = null, seenStamp = null;
 async function reloadWave(reason) {
-  st.info = await call("reload_wave");
+  const oldEnd = st.info?.end_time ?? 0;
+  // A view that showed the whole file keeps showing it as the simulation goes on.
+  const whole = st.view.t0 <= 0 && st.view.t1 >= oldEnd;
+  const stamp = JSON.stringify(await call("wave_stamp"));
+  try { st.info = await call("reload_wave"); }
+  catch { loadedStamp = stamp; return; } // keep the old data; try again when the file changes
+  loadedStamp = stamp;
+  if (whole) st.view = { t0: 0, t1: Math.max(1, st.info.end_time) };
+  st.cursor = Math.min(st.cursor, st.info.end_time);
   for (const t of st.tracks) t.row = (await call("signal_row", { signal: t.row.id })) ?? t.row;
   await refetchTracks();
   await refreshAnnotations();
-  loadedStamp = JSON.stringify(await call("wave_stamp"));
   status(reason);
 }
 setInterval(async () => {
