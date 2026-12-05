@@ -1,11 +1,13 @@
 //! Core of the Verdi-like debugger: the Design Database, Waveform Files, and the Binding between them.
 pub mod binding;
 pub mod design;
+pub mod session;
 pub mod value;
 pub mod wave;
 
 pub use binding::{Binding, ScopeBindingRule};
 pub use design::DesignDb;
+pub use session::Session;
 pub use wave::Waveform;
 
 #[derive(Debug, thiserror::Error)]

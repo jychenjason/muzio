@@ -1,0 +1,68 @@
+mod common;
+use vl_core::value::Radix;
+use vl_core::Session;
+
+fn session() -> Session {
+    Session::open(common::golden_db("basic"), Some(&common::golden_wave("basic", "fst")), vec![]).unwrap()
+}
+
+#[test]
+fn hierarchy_starts_at_virtual_top() {
+    let s = session();
+    let top = s.children(s.db.virtual_top().id).unwrap();
+    assert_eq!(top.scopes.iter().map(|n| n.path.as_str()).collect::<Vec<_>>(), ["tb_top"]);
+    let tb = s.children(top.scopes[0].id).unwrap();
+    let names: Vec<_> = tb.scopes.iter().map(|n| (n.name.as_str(), n.kind.as_str())).collect();
+    assert_eq!(names, [("u_bus", "interface"), ("u_dut", "module")]);
+}
+
+#[test]
+fn generate_scope_source_is_inside_its_module() {
+    let s = session();
+    let g = s.db.scope_by_path("tb_top.u_dut.g_stage[1]").unwrap().id;
+    let src = s.scope_source(g).unwrap();
+    assert_eq!(src.module.as_deref(), Some("dut"));
+    assert!(src.file.unwrap().ends_with("rtl/dut.sv"));
+    assert_eq!(src.line, Some(16));
+}
+
+#[test]
+fn annotations_show_values_at_cursor() {
+    let mut s = session();
+    let dut = s.db.scope_by_path("tb_top.u_dut").unwrap().id;
+    // Reset releases at 12; the first packet (data 3) loads at the next edges.
+    let at = |s: &mut Session, t: u64, name: &str| {
+        s.annotations(dut, t, Radix::Hex).into_iter().find(|a| a.name == name).map(|a| a.text)
+    };
+    assert_eq!(at(&mut s, 0, "state").as_deref(), Some("IDLE"));
+    assert_eq!(at(&mut s, 0, "rst_n").as_deref(), Some("0"));
+    assert_eq!(at(&mut s, 20, "rst_n").as_deref(), Some("1"));
+    assert!(at(&mut s, 0, "chain[0]").is_some());
+}
+
+#[test]
+fn unbound_signal_has_empty_track() {
+    let mut s = session();
+    let g = s.db.signal_by_path("tb_top.u_dut.g_stage[0].g").unwrap().id;
+    let t = s.track(g, Radix::Hex).unwrap();
+    assert!(t.wave_path.is_none() && t.changes.is_empty());
+}
+
+#[test]
+fn wave_path_through_interface_port_jumps_to_interface_declaration() {
+    let s = session();
+    let t = s.target_of_wave_path("tb_top.u_dut.in_bus.pkt").unwrap();
+    assert_eq!(t.path, "tb_top.u_bus.pkt");
+    let loc = t.loc.unwrap();
+    assert!(loc.file.ends_with("rtl/bus_if.sv"));
+    assert_eq!(loc.line, 3);
+}
+
+#[test]
+fn struct_track_splits_fields() {
+    let mut s = session();
+    let pkt = s.db.signal_by_path("tb_top.u_bus.pkt").unwrap().id;
+    let fields = s.struct_tracks(pkt, Radix::Dec).unwrap();
+    assert_eq!(fields.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["tag", "data"]);
+    assert_eq!(fields[0].1.last().unwrap().text, "7");
+}
