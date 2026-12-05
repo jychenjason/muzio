@@ -223,3 +223,8 @@ opening and exit with its result.
 
 - Waveform expressions, analog waveforms, and Active Driver (which driver produced the value at
   the Cursor) are left for a later version.
+
+## License
+
+Apache License 2.0: see [LICENSE](LICENSE). `third_party/fst-reader/` keeps its own license,
+in its directory; slang, fetched when the indexer is configured, is under the MIT license.
