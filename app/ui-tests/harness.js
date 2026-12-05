@@ -51,7 +51,14 @@ function key(k, target = document.body, opts = {}) {
 function clickWaveAt(t, row = 0) {
   const c = document.getElementById("wave-canvas"), r = c.getBoundingClientRect();
   const x = r.left + ((t - st.view.t0) / (st.view.t1 - st.view.t0)) * c.clientWidth;
-  mouse(c, "mousedown", x, r.top + row * ROW_H + ROW_H / 2);
+  const y = r.top + row * ROW_H + ROW_H / 2 - q("#wave-body").scrollTop;
+  mouse(c, "mousedown", x, y);
+  mouse(c, "mouseup", x, y);
+}
+/// x of time t on the waveform canvas (client coordinates).
+function waveX(t) {
+  const c = document.getElementById("wave-canvas"), r = c.getBoundingClientRect();
+  return r.left + ((t - st.view.t0) / (st.view.t1 - st.view.t0)) * c.clientWidth;
 }
 // The app's state, as tests read it.
 const waveNames = () => qa("#wave-names .row").map((e) => e.textContent.trim());

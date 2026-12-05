@@ -10,3 +10,4 @@ golden/ibex/*.log
 golden/**/*.giro
 dist/
 golden/**/giro.rc
+.claude/settings.local.json

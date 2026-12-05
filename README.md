@@ -84,6 +84,7 @@ re-index).
 
 **Hierarchy and source**
 - Click an Instance to see its source and its Signals; double-click to expand it.
+- **params** in the Signals pane's title shows or hides parameters and localparams.
 - Values at the Cursor are printed next to each signal in the source (**Cursor sync**).
 - **Selection sync**: a signal selected in the source or Signals list is selected in the
   waveform, and the other way round. **Scope sync**: selecting an Instance shows its source.
@@ -102,7 +103,8 @@ re-index).
 | add an Instance's signals | drag the Instance from the hierarchy |
 | elements of a large array | add the array: it asks for an index or a range `a:b` (arrays of more than 4096 elements) |
 | jump to the declaration | drag a row onto the source, or double-click it |
-| Cursor | click |
+| Cursor | click; with **Snap to changes** on, a click on a signal's row puts it on that signal's nearest change in view |
+| zoom to a span | drag across the waves (left button); the Cursor stays |
 | Marker | Shift-click |
 | zoom | Ctrl + wheel, **+** / **−**, **Fit** |
 | pan | Shift + wheel |
@@ -144,6 +146,8 @@ layout.left_width = 400          # px; also layout.hierarchy_height, layout.wave
 font.source = Ubuntu Mono        # also font.hierarchy, font.signals
 font.source.size = 15
 source.values = off              # on (default) | off
+signals.parameters = off         # on (default) | off: parameters in the Signals list
+wave.snap = on                   # off (default) | on: Snap to changes
 ```
 
 A key left out means the default; removing every key removes the file.

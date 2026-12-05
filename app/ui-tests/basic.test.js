@@ -219,6 +219,58 @@ test("pane fonts are set in Settings, saved, and read back", async () => {
   await until(() => !qa("#source .ann").length && !q("#opt-annotate").checked, "values off read back");
 });
 
+test("params in the Signals pane hides and shows parameters, and is saved", async () => {
+  const node = qa("#tree .node").find((e) => e.textContent.includes("u_dut"));
+  click(node);
+  const names = () => qa("#signals .sigrow .nm").map((e) => e.textContent);
+  await until(() => names().includes("N"), "localparam N listed");
+  click(q("#opt-params"));
+  await until(() => !names().includes("N") && names().length > 0, "N hidden, the rest still listed");
+  await until(async () => (await rc())["signals.parameters"] === "off", "signals.parameters = off");
+  click(q("#opt-params"));
+  await until(() => names().includes("N"), "N back");
+});
+
+test("dragging over the waves zooms to that span; the Cursor stays", async () => {
+  await until(() => st.tracks.length && idle(), "rows");
+  click(q("#zoom-fit"));
+  await setCursor(5);
+  const c = q("#wave-canvas"), y = c.getBoundingClientRect().top + ROW_H / 2;
+  const [x0, x1] = [waveX(20), waveX(60)];
+  mouse(c, "mousedown", x0, y);
+  for (let i = 1; i <= 5; i++) { mouse(document, "mousemove", x0 + ((x1 - x0) * i) / 5, y); await sleep(10); }
+  assert(!q("#zoom-band").hidden && /–/.test(q("#zoom-band").textContent), "the span is shown while dragging");
+  mouse(document, "mouseup", x1, y);
+  const px = 130 / c.clientWidth; // one pixel, in time, at the fit view
+  await until(() => Math.abs(st.view.t0 - 20) <= 2 * px && Math.abs(st.view.t1 - 60) <= 2 * px, `view 20–60 (is ${st.view.t0}–${st.view.t1})`);
+  assert(q("#zoom-band").hidden, "band gone");
+  await until(() => st.cursor === 5, `cursor still 5 (is ${st.cursor})`);
+  // A small wobble is still a click.
+  mouse(c, "mousedown", waveX(40), y); mouse(document, "mousemove", waveX(40) + 2, y); mouse(document, "mouseup", waveX(40) + 2, y);
+  await until(() => Math.abs(st.cursor - 40) <= 1, "a click, not a zoom");
+  click(q("#zoom-fit"));
+});
+
+test("Snap to changes puts the Cursor on the clicked signal's nearest change", async () => {
+  await until(() => idle(), "rows loaded");
+  const ti = st.tracks.findIndex((t) => t.row.path === "tb_top.result");
+  const ch = st.tracks[ti].track.changes.map((c) => c.time).filter((t) => t > 0);
+  assert(ch.length >= 3, "result changes");
+  const [a, b] = [ch[1], ch[2]];
+  const near = a + Math.floor((b - a) / 4); // nearer to a than to b
+  clickWaveAt(near, ti); // Snap off: where clicked
+  await until(() => Math.abs(st.cursor - near) <= 1, `cursor at ${near} (is ${st.cursor})`);
+  click(q("#opt-snap"));
+  await until(async () => (await rc())["wave.snap"] === "on", "wave.snap = on");
+  clickWaveAt(near, ti);
+  await until(() => st.cursor === a, `snapped to ${a} (is ${st.cursor})`);
+  clickWaveAt(b - 1, ti);
+  await until(() => st.cursor === b, `snapped to ${b} (is ${st.cursor})`);
+  click(q("#opt-snap"));
+  clickWaveAt(near, ti);
+  await until(() => Math.abs(st.cursor - near) <= 1, "Snap off again");
+});
+
 test("cleanup: settings back to defaults, giro.rc removed", async () => {
   const keys = Object.keys(await rc());
   await window.__TAURI__.core.invoke("save_rc", { dir: st.lastReq.cwd, values: Object.fromEntries(keys.map((k) => [k, null])) });

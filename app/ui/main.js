@@ -129,7 +129,11 @@ async function selectScope(id) {
   if (st.sync.scope) await showSource(id);
 }
 
+let shownSignals = { signals: [], node: null };
 function renderSignals(signals, node) {
+  shownSignals = { signals, node };
+  // Parameters only when asked for (Signals pane's "params").
+  if (!cfg.params) signals = signals.filter((g) => g.kind !== "parameter");
   $("signals-scope").textContent = node ? node.path : "";
   const box = $("signals");
   box.innerHTML = "";
@@ -666,14 +670,56 @@ function zoom(factor, center) {
   viewChanged();
 }
 
+/// With Snap on, the change of row `r` nearest to `t` among those in view (else `t`).
+function snapTime(t, r) {
+  if (!cfg.snap || !r?.changes?.length) return t;
+  let best = null;
+  for (const c of r.changes) {
+    if (c.time < st.view.t0 || c.time > st.view.t1) continue;
+    if (best === null || Math.abs(c.time - t) < Math.abs(best - t)) best = c.time;
+  }
+  return best ?? t;
+}
+
+// A click on the waves sets the Cursor; a drag across them zooms to the span dragged over.
+let zoomDrag = null; // {x0, t0, cursor0, rect, started}
 $("wave-canvas").addEventListener("mousedown", (e) => {
-  const w = e.currentTarget.clientWidth;
+  if (e.button !== 0) return;
+  const c = e.currentTarget, w = c.clientWidth;
   const t = tOf(e.offsetX, w);
   if (e.shiftKey) { st.markers.push(Math.round(t)); drawWaves(); return; }
-  setCursor(t);
   const row = Math.floor((e.offsetY + $("wave-body").scrollTop) / ROW_H);
   const r = visibleRows()[row];
+  zoomDrag = { x0: e.clientX, t0: t, cursor0: st.cursor, rect: c.getBoundingClientRect(), started: false };
+  setCursor(snapTime(t, r));
   if (r && !r.field) { st.selectedRows = new Set([r.ti]); selectSignal(r.t.row.id, "wave"); }
+});
+document.addEventListener("mousemove", (e) => {
+  const z = zoomDrag;
+  if (!z) return;
+  if (!z.started && Math.abs(e.clientX - z.x0) < 5) return;
+  z.started = true;
+  document.body.classList.add("zooming");
+  const x = Math.max(z.rect.left, Math.min(z.rect.right, e.clientX));
+  const [a, b] = [Math.min(z.x0, x), Math.max(z.x0, x)];
+  const band = $("zoom-band"), body = $("wave-body").getBoundingClientRect();
+  Object.assign(band.style, { left: `${a}px`, width: `${b - a}px`, top: `${body.top}px`, height: `${body.height}px` });
+  z.t1 = tOf(x - z.rect.left, z.rect.width);
+  band.firstChild.textContent = `${fmtTime(Math.min(z.t0, z.t1))} – ${fmtTime(Math.max(z.t0, z.t1))}`;
+  band.hidden = false;
+});
+document.addEventListener("mouseup", () => {
+  const z = zoomDrag;
+  zoomDrag = null;
+  if (!z || !z.started) return;
+  $("zoom-band").hidden = true;
+  document.body.classList.remove("zooming");
+  // A drag is no click: the Cursor stays where it was.
+  setCursor(z.cursor0);
+  const [a, b] = [Math.min(z.t0, z.t1), Math.max(z.t0, z.t1)];
+  if (b - a < 1) return;
+  st.view = { t0: Math.max(0, a), t1: Math.max(a + 4, b) };
+  viewChanged();
 });
 $("wave-canvas").addEventListener("wheel", (e) => {
   if (!e.ctrlKey && !e.shiftKey) return; // vertical scroll of the rows
@@ -1164,7 +1210,8 @@ const LAYOUT = {
     max: () => $("wave-pane").clientWidth - $("wave-head-names").offsetWidth - 200 },
 };
 const FONT_PANES = ["hierarchy", "signals", "source"];
-const cfg = { dir: null, path: "", layout: {}, fonts: {}, annotate: true };
+const cfg = { dir: null, path: "", layout: {}, fonts: {}, annotate: true, params: true, snap: false };
+const onOff = (v, dflt) => (v == null ? dflt : !/^(off|false|no|0)$/i.test(v));
 
 /// Sizes a pane within its limits now; `cfg.layout` keeps what was asked, so a window made
 /// smaller and then larger again gets it back.
@@ -1208,7 +1255,11 @@ async function loadSettings(dir) {
     const size = parseInt(val[`font.${p}.size`]);
     cfg.fonts[p] = { family: val[`font.${p}`] || "", size: size >= 6 && size <= 72 ? size : null };
   }
-  cfg.annotate = !/^(off|false|no|0)$/i.test(val["source.values"] ?? "on");
+  cfg.annotate = onOff(val["source.values"], true);
+  cfg.params = onOff(val["signals.parameters"], true);
+  cfg.snap = onOff(val["wave.snap"], false);
+  $("opt-snap").checked = cfg.snap;
+  if ($("opt-params").checked !== cfg.params) { $("opt-params").checked = cfg.params; renderSignals(shownSignals.signals, shownSignals.node); }
   applyLayout(); applyFonts();
   if ($("opt-annotate").checked !== cfg.annotate) applyAnnotate();
   viewChanged();
@@ -1255,6 +1306,15 @@ document.querySelectorAll(".splitter").forEach((h) => {
 });
 window.addEventListener("resize", applyLayout);
 
+$("opt-params").onchange = (e) => {
+  cfg.params = e.target.checked;
+  saveSettings({ "signals.parameters": cfg.params ? "on" : "off" });
+  renderSignals(shownSignals.signals, shownSignals.node);
+};
+$("opt-snap").onchange = (e) => {
+  cfg.snap = e.target.checked;
+  saveSettings({ "wave.snap": cfg.snap ? "on" : "off" });
+};
 $("opt-annotate").onchange = (e) => {
   cfg.annotate = e.target.checked;
   saveSettings({ "source.values": cfg.annotate ? "on" : "off" });

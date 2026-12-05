@@ -31,7 +31,8 @@
     <section id="left">
       <div class="pane-title">Hierarchy</div>
       <div id="tree" class="drop-rtl"></div>
-      <div class="pane-title" id="signals-title"><div class="splitter row" data-var="--tree-h" data-dir="1" title="Drag to resize; double-click to reset"></div>Signals <span id="signals-scope"></span></div>
+      <div class="pane-title" id="signals-title"><div class="splitter row" data-var="--tree-h" data-dir="1" title="Drag to resize; double-click to reset"></div>Signals <span id="signals-scope"></span>
+        <label class="pane-opt" title="Show parameters and localparams in the list"><input type="checkbox" id="opt-params" checked /> params</label></div>
       <div id="signals" class="drop-rtl"></div>
       <div class="splitter col" data-var="--left-w" data-dir="1" title="Drag to resize; double-click to reset"></div>
     </section>
@@ -57,6 +58,7 @@
       <span id="searching" hidden><span id="search-label"></span> <progress id="search-progress" max="1" value="0"></progress>
         <button id="search-cancel" title="Cancel the search (Esc)">Cancel</button></span>
       <button id="btn-remove" title="Remove selected signals (Delete)">Remove</button>
+      <label title="A click on a signal's row puts the Cursor on that signal's nearest value change in view"><input type="checkbox" id="opt-snap" /> Snap to changes</label>
       <span class="sep"></span>
       <span id="cursor-info"></span>
     </div>
@@ -66,6 +68,7 @@
       <div id="wave-values"></div>
       <div id="wave-canvas-wrap"><canvas id="wave-canvas"></canvas></div>
       <div id="wave-empty">Drag signals here from the source or the Signals list.</div>
+      <div id="zoom-band" hidden><span></span></div>
     </div>
   </section>
   <footer id="status"><span id="status-msg">Ready</span><a id="diag-link" href="#"></a></footer>

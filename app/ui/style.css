@@ -135,3 +135,11 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; }
 dialog .hint { color: var(--dim); }
 dialog label.inline { display: inline; }
 dialog label.inline input { display: inline; width: auto; }
+
+.pane-opt { margin-left: auto; font-size: 0.9em; display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.pane-opt input { margin: 0; }
+/* Dragging over the waves: the time span to zoom to. */
+#zoom-band { position: fixed; z-index: 20; pointer-events: none; background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-left: 1px solid var(--accent); border-right: 1px solid var(--accent); }
+#zoom-band span { position: absolute; top: 2px; left: 4px; white-space: nowrap; color: var(--fg); background: #000a; padding: 0 4px; border-radius: 3px; font-size: 11px; }
+body.zooming, body.zooming * { cursor: col-resize !important; user-select: none !important; }
