@@ -1084,4 +1084,7 @@ setInterval(async () => {
     await openDesign(req);
     await restoreSession(req.session?.ui);
   } else status("Open a design: Open…  (or start with: vl -f run.f -top tb_top -wave sim.fst  |  vl -session x.vls)");
+  // A UI test (VL_UI_TEST), run in this page's global scope.
+  const uiTest = await invoke("ui_test_script").catch((e) => { console.error(e); return null; });
+  if (uiTest) (0, eval)(uiTest);
 })();

@@ -585,7 +585,39 @@ fn open_external(file: String, line: u32) -> CmdResult<()> {
     Ok(())
 }
 
+/// The UI test to run (`VL_UI_TEST`: a test file, with `harness.js` beside it), as one script.
+#[tauri::command]
+fn ui_test_script() -> CmdResult<Option<String>> {
+    let Some(path) = std::env::var_os("VL_UI_TEST") else { return Ok(None) };
+    let path = PathBuf::from(path);
+    let harness = std::fs::read_to_string(path.with_file_name("harness.js")).map_err(err)?;
+    let test = std::fs::read_to_string(&path).map_err(err)?;
+    Ok(Some(format!(
+        "(async () => {{\n{harness}\n{test}\nawait runTests();\n}})().catch((e) => \
+         window.__TAURI__.core.invoke('ui_test_report', {{ passed: 0, failed: 1, log: ['harness: ' + (e?.stack || e)] }}));"
+    )))
+}
+
+/// The end of a UI test: prints its log and exits, with status 1 if a test failed.
+#[tauri::command]
+fn ui_test_report(passed: u32, failed: u32, log: Vec<String>) {
+    for l in &log {
+        println!("{l}");
+    }
+    println!("{passed} passed, {failed} failed");
+    std::process::exit(if failed > 0 { 1 } else { 0 });
+}
+
 fn main() {
+    if std::env::var_os("VL_UI_TEST").is_some() {
+        // A UI test that never reports (a hung page) fails instead of running forever.
+        let secs = std::env::var("VL_UI_TEST_TIMEOUT").ok().and_then(|s| s.parse().ok()).unwrap_or(180);
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(secs));
+            eprintln!("UI test timed out after {secs} s");
+            std::process::exit(2);
+        });
+    }
     tauri::Builder::default()
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
@@ -617,7 +649,9 @@ fn main() {
             signal_by_path,
             signals_by_path,
             save_session,
-            open_external
+            open_external,
+            ui_test_script,
+            ui_test_report
         ])
         .run(tauri::generate_context!())
         .expect("error while running vl");

@@ -123,16 +123,18 @@ Measured on a 962 MB FST (ibex, 45 M cycles, 6299 signals):
 
 | | |
 |---|---|
-| open and bind | 0.7 s |
+| open and bind | 0.45 s |
 | source values at the Cursor | 40 ms (worst 70 ms) |
-| one busy signal, whole file in view | 1.4 s, in the background |
+| one busy signal, whole file in view | 0.4 s, in the background |
 | same, zoomed in | 4 ms |
 | 54 / 200 signals, whole file in view | 2.3 s / 5.1 s, in the background |
-| next edge (previous edge far back) | 3 ms (0.4 s) |
-| a value that never occurs | 2.7 s, in the background |
-| memory | 1.4 GB |
+| next edge (previous edge far back) | 3 ms (0.25 s) |
+| a value that never occurs | 0.5 s, in the background |
+| memory | 0.7 GB |
 
-A 425 MB VCD of the same design opens in 0.3 s; VCD signals are read whole when first shown.
+An FST is read in parallel stretches of time (up to 8 threads) and only for the signals shown;
+the whole-file view keeps one value per pixel, plus a mark where a signal changes several times
+within the pixel. A 425 MB VCD of the same design opens in 0.3 s; VCD signals are read whole when first shown.
 
 ## Layout
 
@@ -157,8 +159,22 @@ Verilator from the `ghcr.io/vibeic/vibeic-eda` image (Docker):
 
 ```sh
 golden/basic/sim.sh; golden/arrays/sim.sh
+golden/locals/sim.sh
 golden/ibex/fetch.sh && golden/ibex/sim.sh    # optional: the ibex tests skip without it
 ```
+
+**UI tests** run in the real app on the golden designs, driving it through DOM events
+(hierarchy, source values, adding rows, Cursor, edge and value search, radix, tracing, drag and
+drop both ways, large-array elements):
+
+```sh
+scripts/ui-test.sh                    # all of app/ui-tests/*.test.js
+scripts/ui-test.sh app/ui-tests/basic.test.js
+```
+
+They need a display (`$DISPLAY`, or `xvfb-run` when installed); the window shows while they
+run. A test file names its design in its header; `VL_UI_TEST=<file>` makes `vl` run it after
+opening and exit with its result.
 
 ## Not done
 

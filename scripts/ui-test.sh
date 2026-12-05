@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Runs the UI tests (app/ui-tests/*.test.js) in the real app, each on the design its header names:
+#   // dir: golden/basic
+#   // args: -f run.f -top tb_top -wave sim.fst
+# Needs a display: $DISPLAY, or xvfb-run when installed. Exits non-zero if a test fails.
+#   scripts/ui-test.sh [test.js...]
+set -uo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+(cd app/src-tauri && cargo build --release -q) || exit 1
+VL="$ROOT/target/release/vl"
+RUN=()
+if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  command -v xvfb-run >/dev/null || { echo "no display and no xvfb-run" >&2; exit 1; }
+  RUN=(xvfb-run -a)
+fi
+TESTS=("$@"); [ ${#TESTS[@]} -gt 0 ] || TESTS=(app/ui-tests/*.test.js)
+status=0
+for t in "${TESTS[@]}"; do
+  t="$(realpath "$t")"
+  dir=$(sed -n 's|^// dir: *||p' "$t" | head -1)
+  read -r -a args <<< "$(sed -n 's|^// args: *||p' "$t" | head -1)"
+  echo "== $(basename "$t")  ($dir)"
+  (cd "$ROOT/$dir" && VL_UI_TEST="$t" "${RUN[@]}" "$VL" "${args[@]}" 2>/dev/null) || status=1
+done
+exit $status
