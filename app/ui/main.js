@@ -38,7 +38,9 @@ function afterOpen(req) {
   const title = [req.filelist && `-f ${req.filelist}`, req.top && `-top ${req.top}`, req.wave].filter(Boolean).join("  ");
   // Left-to-right marks keep the order inside the right-aligned, start-cut label.
   $("title").textContent = `\u200e${title}\u200e`;
-  $("title").title = title;
+  $("title").title = `${title}\nin ${req.cwd}`;
+  // A new Waveform File: the next poll takes its state as the one loaded.
+  loadedStamp = seenStamp = null;
   $("stale").hidden = i.stale_files.length === 0;
   $("stale-msg").textContent = `Design Database is stale: ${i.stale_files.length} source file(s) changed.`;
   $("diag-link").textContent = i.errors + i.warnings ? `${i.errors} error(s), ${i.warnings} warning(s)` : "";
@@ -977,7 +979,8 @@ $("open-dialog").querySelectorAll("[data-pick]").forEach((b) => (b.onclick = asy
   } else {
     const isList = which === "filelist";
     const cur = absolute(f[which].value.trim(), cwd);
-    const p = await pickPath("file", isList ? "Filelist" : "Waveform File", cur || cwd || null, isList ? SV_FILELIST : WAVES);
+    // An empty field starts in the working dir itself (the trailing / marks it a directory).
+    const p = await pickPath("file", isList ? "Filelist" : "Waveform File", cur || (cwd ? cwd.replace(/\/$/, "") + "/" : null), isList ? SV_FILELIST : WAVES);
     if (!p) return;
     // No working directory yet: the Filelist's own, where a simulator is usually run from.
     if (!cwd && isList) f.cwd.value = dirname(p);
@@ -1038,7 +1041,8 @@ $("save-browse").onclick = async () => {
   const cwd = st.lastReq?.cwd ?? "";
   const cur = absolute($("save-path").value.trim(), cwd);
   const p = await pickPath("save", "Save session as", cur || cwd, [{ name: "Sessions (*.giro)", extensions: ["giro"] }], basename(cur || "giro_session.giro"));
-  if (p) $("save-path").value = relative(p, cwd);
+  // The chooser adds no extension: a name without one is a Session file.
+  if (p) $("save-path").value = relative(/\.[^/]*$/.test(basename(p)) ? p : `${p}.giro`, cwd);
 };
 $("save-dialog").addEventListener("close", async () => {
   if ($("save-dialog").returnValue !== "ok") return;
@@ -1090,7 +1094,8 @@ $("btn-bindings").onclick = async () => {
 };
 $("rule-add").onclick = () => ruleRow();
 $("rules-browse").onclick = async () => {
-  const p = await pickPath("file", "Scope Binding Rules file", absolute($("rules-file").value.trim(), st.lastReq?.cwd));
+  const cwd = st.lastReq?.cwd;
+  const p = await pickPath("file", "Scope Binding Rules file", absolute($("rules-file").value.trim(), cwd) || (cwd ? cwd + "/" : null));
   if (p) $("rules-file").value = relative(p, st.lastReq?.cwd ?? "");
 };
 $("rules-load").onclick = async () => {
