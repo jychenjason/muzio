@@ -69,17 +69,23 @@
   <dialog id="open-dialog">
     <form method="dialog">
       <h3>Open design</h3>
-      <label>Working dir <input name="cwd" size="60" /></label>
-      <label>Filelist (-f) <input name="filelist" size="60" /></label>
-      <label>Top <input name="top" size="30" /></label>
-      <label>Waveform File (VCD/FST) <input name="wave" size="60" /></label>
+      <div class="field"><label for="open-cwd">Working dir (the Filelist's paths are relative to it)</label>
+        <div class="pick"><input id="open-cwd" name="cwd" size="60" /><button type="button" data-pick="cwd">Browse…</button></div></div>
+      <div class="field"><label for="open-filelist">Filelist (-f)</label>
+        <div class="pick"><input id="open-filelist" name="filelist" size="60" /><button type="button" data-pick="filelist">Browse…</button></div></div>
+      <div class="field"><label for="open-top">Top</label>
+        <div class="pick"><input id="open-top" name="top" size="30" list="top-candidates" placeholder="pick from the list (likely Tops first)" /></div>
+        <datalist id="top-candidates"></datalist></div>
+      <div class="field"><label for="open-wave">Waveform File (VCD/FST)</label>
+        <div class="pick"><input id="open-wave" name="wave" size="60" /><button type="button" data-pick="wave">Browse…</button></div></div>
       <menu><button value="cancel">Cancel</button><button value="ok" id="open-ok">Open</button></menu>
     </form>
   </dialog>
   <dialog id="save-dialog">
     <form method="dialog">
       <h3>Save session</h3>
-      <label>Session file (relative to the working dir) <input name="path" size="60" value="giro_session.giro" /></label>
+      <div class="field"><label for="save-path">Session file (relative to the working dir)</label>
+        <div class="pick"><input id="save-path" name="path" size="60" value="giro_session.giro" /><button type="button" id="save-browse">Browse…</button></div></div>
       <menu><button value="cancel">Cancel</button><button value="ok">Save</button></menu>
     </form>
   </dialog>
@@ -101,6 +107,7 @@
       <table id="rules"><thead><tr><th>Waveform scope</th><th>Design scope</th><th></th></tr></thead><tbody></tbody></table>
       <p id="rule-tools"><button type="button" id="rule-add">Add rule</button>
         <input id="rules-file" placeholder="mapping file (wave_scope design_scope per line)" size="40" />
+        <button type="button" id="rules-browse">Browse…</button>
         <button type="button" id="rules-load">Load file</button></p>
       <menu><button value="cancel">Cancel</button><button value="ok">Apply</button></menu>
     </form>

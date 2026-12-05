@@ -40,6 +40,9 @@ async function dragTo(el, onto) {
   mouse(el, "mousedown", x0, y0);
   for (let i = 1; i <= 5; i++) { mouse(document, "mousemove", x0 + ((x1 - x0) * i) / 5, y0 + ((y1 - y0) * i) / 5); await sleep(10); }
   mouse(document.elementFromPoint(x1, y1) || onto, "mouseup", x1, y1);
+  // The app ignores the click that ends a drag until its next timer tick; a window that is
+  // covered (another app on top) gets its timers late.
+  await until(() => !suppressClick, "the drag to finish");
 }
 function key(k, target = document.body, opts = {}) {
   target.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...opts }));

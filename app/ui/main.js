@@ -943,9 +943,63 @@ for (const k of ["cursor", "selection", "scope"]) {
 $("radix").onchange = async (e) => { st.radix = e.target.value; await refetchTracks(); refreshAnnotations(); };
 $("btn-open").onclick = () => {
   const f = $("open-dialog").querySelector("form");
-  f.cwd.value ||= st.lastReq?.cwd ?? "";
+  // Start from what is open now.
+  for (const n of ["cwd", "filelist", "top", "wave"]) f[n].value ||= st.lastReq?.[n] ?? "";
   $("open-dialog").showModal();
+  updateTopCandidates();
 };
+
+// ---------- choosing files ----------
+const dirname = (p) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) || "/" : "");
+const basename = (p) => p.slice(p.lastIndexOf("/") + 1);
+/// `p` as written in a field relative to `dir` (absolute stays absolute).
+const absolute = (p, dir) => (!p || p.startsWith("/") || !dir ? p : `${dir.replace(/\/$/, "")}/${p}`);
+/// `p` relative to `dir` when it lies inside it, else as is.
+const relative = (p, dir) => (dir && p.startsWith(dir.replace(/\/$/, "") + "/") ? p.slice(dir.replace(/\/$/, "").length + 1) : p);
+/// Asks for a path with the system's chooser; null when cancelled. `near`: a path to start at.
+async function pickPath(kind, title, near, filters = [], name = null) {
+  const dir = near ? (kind === "dir" ? near : dirname(near) || near) : st.lastReq?.cwd;
+  return call("pick_path", { kind, title, dir: dir || null, name, filters });
+}
+const SV_FILELIST = [{ name: "Filelists (*.f)", extensions: ["f", "F", "vc", "lst"] }, { name: "All files", extensions: ["*"] }];
+const WAVES = [{ name: "Waveform Files (*.fst, *.vcd)", extensions: ["fst", "vcd"] }, { name: "All files", extensions: ["*"] }];
+
+$("open-dialog").querySelectorAll("[data-pick]").forEach((b) => (b.onclick = async () => {
+  const f = $("open-dialog").querySelector("form");
+  const cwd = f.cwd.value.trim();
+  const which = b.dataset.pick;
+  if (which === "cwd") {
+    const p = await pickPath("dir", "Working directory", cwd || null);
+    if (!p) return;
+    // Paths already given keep pointing at the same files.
+    for (const n of ["filelist", "wave"]) if (f[n].value.trim()) f[n].value = relative(absolute(f[n].value.trim(), cwd), p);
+    f.cwd.value = p;
+  } else {
+    const isList = which === "filelist";
+    const cur = absolute(f[which].value.trim(), cwd);
+    const p = await pickPath("file", isList ? "Filelist" : "Waveform File", cur || cwd || null, isList ? SV_FILELIST : WAVES);
+    if (!p) return;
+    // No working directory yet: the Filelist's own, where a simulator is usually run from.
+    if (!cwd && isList) f.cwd.value = dirname(p);
+    f[which].value = relative(p, f.cwd.value.trim());
+  }
+  updateTopCandidates();
+}));
+$("open-dialog").querySelector("form").filelist.addEventListener("change", () => updateTopCandidates());
+$("open-dialog").querySelector("form").cwd.addEventListener("change", () => updateTopCandidates());
+
+/// Fills the Top field's choices with the Filelist's modules, likely Tops first; the only likely
+/// Top fills an empty field.
+async function updateTopCandidates() {
+  const f = $("open-dialog").querySelector("form");
+  const [cwd, filelist] = [f.cwd.value.trim(), f.filelist.value.trim()];
+  const list = $("top-candidates");
+  if (!cwd || !filelist) { list.innerHTML = ""; return; }
+  const m = await invoke("filelist_modules", { cwd, filelist }).catch(() => ({ tops: [], others: [] }));
+  list.innerHTML = [...m.tops.map((t) => [t, "likely Top"]), ...m.others.map((t) => [t, ""])]
+    .map(([t, label]) => `<option value="${esc(t)}">${label}</option>`).join("");
+  if (!f.top.value.trim() && m.tops.length === 1) f.top.value = m.tops[0];
+}
 $("open-dialog").addEventListener("close", async () => {
   if ($("open-dialog").returnValue !== "ok") return;
   const f = $("open-dialog").querySelector("form");
@@ -980,6 +1034,12 @@ function sessionState() {
   };
 }
 $("btn-save").onclick = () => $("save-dialog").showModal();
+$("save-browse").onclick = async () => {
+  const cwd = st.lastReq?.cwd ?? "";
+  const cur = absolute($("save-path").value.trim(), cwd);
+  const p = await pickPath("save", "Save session as", cur || cwd, [{ name: "Sessions (*.giro)", extensions: ["giro"] }], basename(cur || "giro_session.giro"));
+  if (p) $("save-path").value = relative(p, cwd);
+};
 $("save-dialog").addEventListener("close", async () => {
   if ($("save-dialog").returnValue !== "ok") return;
   const path = $("save-dialog").querySelector("form").path.value.trim();
@@ -1029,6 +1089,10 @@ $("btn-bindings").onclick = async () => {
   $("bind-dialog").showModal();
 };
 $("rule-add").onclick = () => ruleRow();
+$("rules-browse").onclick = async () => {
+  const p = await pickPath("file", "Scope Binding Rules file", absolute($("rules-file").value.trim(), st.lastReq?.cwd));
+  if (p) $("rules-file").value = relative(p, st.lastReq?.cwd ?? "");
+};
 $("rules-load").onclick = async () => {
   const path = $("rules-file").value.trim();
   if (!path) return;

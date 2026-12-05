@@ -585,6 +585,157 @@ fn open_external(file: String, line: u32) -> CmdResult<()> {
     Ok(())
 }
 
+#[derive(Deserialize)]
+struct PickFilter {
+    name: String,
+    extensions: Vec<String>,
+}
+
+/// A native chooser: `kind` is `file`, `dir` or `save`. `None` when the user cancels.
+#[tauri::command]
+async fn pick_path(
+    app: AppHandle,
+    kind: String,
+    title: String,
+    dir: Option<String>,
+    name: Option<String>,
+    filters: Vec<PickFilter>,
+) -> CmdResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
+    let mut d = app.dialog().file().set_title(&title);
+    if let Some(dir) = dir.filter(|d| Path::new(d).is_dir()) {
+        d = d.set_directory(dir);
+    }
+    if let Some(n) = name {
+        d = d.set_file_name(n);
+    }
+    for f in &filters {
+        let exts: Vec<&str> = f.extensions.iter().map(String::as_str).collect();
+        d = d.add_filter(&f.name, &exts);
+    }
+    let picked = match kind.as_str() {
+        "dir" => d.blocking_pick_folder(),
+        "save" => d.blocking_save_file(),
+        _ => d.blocking_pick_file(),
+    };
+    picked.map(|p| p.into_path().map(|p| p.display().to_string()).map_err(err)).transpose()
+}
+
+/// Source files a Filelist names, following nested `-f` (relative to `cwd`) and `-F` (relative
+/// to the Filelist), and `-v` library files. Options and `+incdir+`-style arguments are skipped.
+fn filelist_sources(cwd: &Path, filelist: &Path, out: &mut Vec<PathBuf>, depth: u32) {
+    let Ok(text) = std::fs::read_to_string(filelist) else { return };
+    let here = filelist.parent().unwrap_or(cwd).to_path_buf();
+    let mut words = text
+        .lines()
+        .map(|l| l.split("//").next().unwrap_or("").split('#').next().unwrap_or(""))
+        .flat_map(str::split_whitespace)
+        .map(str::to_string);
+    while let Some(w) = words.next() {
+        match w.as_str() {
+            "-f" | "-F" => {
+                if let Some(f) = words.next() {
+                    let base = if w == "-F" { &here } else { cwd };
+                    if depth < 8 {
+                        filelist_sources(cwd, &base.join(f), out, depth + 1);
+                    }
+                }
+            }
+            "-v" => out.extend(words.next().map(|f| cwd.join(f))),
+            "-y" | "-top" | "--top" | "-o" => {
+                words.next();
+            }
+            _ if w.starts_with('-') || w.starts_with('+') => {}
+            _ => out.push(cwd.join(&w)),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct FilelistModules {
+    /// Declared but named nowhere else: likely Tops.
+    tops: Vec<String>,
+    others: Vec<String>,
+}
+
+/// Modules and programs the Filelist's files declare, sorted.
+#[tauri::command]
+fn filelist_modules(cwd: String, filelist: String) -> CmdResult<FilelistModules> {
+    let cwd = PathBuf::from(cwd);
+    let mut files = Vec::new();
+    filelist_sources(&cwd, &cwd.join(&filelist), &mut files, 0);
+    let mut declared = Vec::new();
+    let mut uses: std::collections::HashMap<String, usize> = Default::default();
+    for f in files {
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let mut prev = String::new();
+        // The module being read: its own name inside it (`$dumpvars(0, tb)`, `endmodule : tb`)
+        // is no use by another.
+        let mut current: Option<String> = None;
+        for tok in sv_tokens(&text) {
+            if prev == "module" || prev == "program" {
+                declared.push(tok.clone());
+                current = Some(tok.clone());
+            } else if matches!(tok.as_str(), "endmodule" | "endprogram") {
+                current = None;
+            } else if current.as_deref() != Some(tok.as_str()) && !(prev == ":" && current.is_none()) {
+                *uses.entry(tok.clone()).or_default() += 1;
+            }
+            prev = tok;
+        }
+    }
+    declared.sort();
+    declared.dedup();
+    let (tops, others) = declared.into_iter().partition(|m| uses.get(m).copied().unwrap_or(0) == 0);
+    Ok(FilelistModules { tops, others })
+}
+
+/// Identifiers and `:` of SystemVerilog text, without comments and strings (enough to find
+/// module names and where they are used).
+fn sv_tokens(text: &str) -> Vec<String> {
+    let b = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'/' && b.get(i + 1) == Some(&b'/') {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+        } else if c == b'/' && b.get(i + 1) == Some(&b'*') {
+            i += 2;
+            while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                i += 1;
+            }
+            i += 2;
+        } else if c == b'"' {
+            i += 1;
+            while i < b.len() && b[i] != b'"' && b[i] != b'\n' {
+                i += if b[i] == b'\\' { 2 } else { 1 };
+            }
+            i += 1;
+        } else if c.is_ascii_alphabetic() || c == b'_' {
+            let s = i;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$') {
+                i += 1;
+            }
+            out.push(text[s..i].to_string());
+        } else if c.is_ascii_digit() || c == b'\'' || c == b'`' || c == b'$' {
+            // Numbers, sized literals, macros and system tasks: not module names.
+            i += 1;
+            while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_' || b[i] == b'$') {
+                i += 1;
+            }
+        } else {
+            if c == b':' {
+                out.push(":".into());
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
 /// The UI test to run (`GIRO_UI_TEST`: a test file, with `harness.js` beside it), as one script.
 #[tauri::command]
 fn ui_test_script() -> CmdResult<Option<String>> {
@@ -619,6 +770,7 @@ fn main() {
         });
     }
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             startup_args,
@@ -651,6 +803,8 @@ fn main() {
             save_session,
             open_external,
             ui_test_script,
+            pick_path,
+            filelist_modules,
             ui_test_report
         ])
         .run(tauri::generate_context!())

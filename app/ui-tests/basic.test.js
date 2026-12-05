@@ -108,3 +108,15 @@ test("Delete removes the selected rows", async () => {
   await until(() => st.tracks.length === n - 1, "one row fewer");
   assert(!waveNames().includes("tb_top.rst_n"), "rst_n still there");
 });
+
+test("the Open dialog starts from the open design and offers the Filelist's Tops", async () => {
+  click(q("#btn-open"));
+  const f = await until(() => q("#open-dialog[open] form"), "the Open dialog");
+  eq([f.filelist.value, f.top.value, f.wave.value], ["run.f", "tb_top", "sim.fst"], "fields");
+  assert(f.cwd.value.endsWith("/golden/basic"), `cwd: ${f.cwd.value}`);
+  const opts = await until(() => { const o = qa("#top-candidates option"); return o.length && o; }, "Top choices");
+  eq(opts.filter((o) => o.textContent === "likely Top").map((o) => o.value), ["tb_top"], "likely Tops");
+  for (const m of ["dut", "stage"]) assert(opts.some((o) => o.value === m), `${m} not offered`);
+  eq(qa("#open-dialog [data-pick]").length, 3, "Browse buttons");
+  q("#open-dialog").close("cancel");
+});

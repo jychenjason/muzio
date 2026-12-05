@@ -101,3 +101,8 @@ dialog input { display: block; width: 100%; margin-top: 2px; }
 #search-progress { width: 90px; height: 8px; }
 #perf { position: fixed; right: 8px; bottom: 4px; background: #000c; color: #8f8; padding: 2px 6px; font-size: 11px; z-index: 50; }
 #wave-canvas { position: sticky; top: 0; display: block; }
+
+dialog .field { margin: 6px 0; }
+dialog .field > label { display: block; margin: 0 0 2px; }
+dialog .pick { display: flex; gap: 6px; }
+dialog .pick input { flex: 1; width: auto; margin-top: 0; }
