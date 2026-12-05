@@ -8,7 +8,7 @@ CREATE TABLE scopes (
   parent_id INTEGER REFERENCES scopes(id),
   name TEXT NOT NULL,
   path TEXT NOT NULL UNIQUE,
-  kind TEXT NOT NULL,          -- virtual_top | module | interface | program | generate | interface_port
+  kind TEXT NOT NULL,          -- virtual_top | module | interface | program | generate | interface_port | block | function | task | package
   def_name TEXT,               -- Module (definition) name, for instances
   def_file INTEGER REFERENCES files(id), def_line INTEGER,
   file INTEGER REFERENCES files(id), line INTEGER, col INTEGER,

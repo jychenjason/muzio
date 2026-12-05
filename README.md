@@ -155,6 +155,5 @@ golden/ibex/fetch.sh && golden/ibex/sim.sh    # optional: the ibex tests skip wi
 
 - Waveform expressions, analog waveforms, and Active Driver (which driver produced the value at
   the Cursor) are left for a later version.
-- Locals of unnamed blocks and of functions stay Unbound (7 of 6299 signals in ibex).
 - Arrays of more than 4096 elements are not expanded into elements.
 - No installer: run `target/release/vl` from the build.

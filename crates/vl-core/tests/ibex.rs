@@ -37,17 +37,8 @@ fn every_ibex_waveform_variable_binds() {
     let total = wave.var_paths().count();
     let unbound: Vec<_> = wave.var_paths().filter(|p| b.design_signal(p).is_none()).collect();
     eprintln!("{} of {total} waveform variables bound", total - unbound.len());
-    // What may stay Unbound is not hierarchy: locals of unnamed procedural blocks and of
-    // functions. Every variable whose scope is a known Instance, generate block or package binds.
-    let in_known_scope: Vec<_> = unbound
-        .iter()
-        .filter(|p| {
-            let scope = &p[..p.rfind('.').unwrap_or(0)];
-            db.scope_by_path(&scope.replace(".[", "[")).is_some()
-        })
-        .collect();
-    assert!(in_known_scope.is_empty(), "{} unbound in known scopes: {:#?}", in_known_scope.len(), &in_known_scope[..in_known_scope.len().min(25)]);
-    assert!(unbound.len() * 100 <= total, "more than 1% unbound: {}", unbound.len());
+    // Locals of functions and of procedural blocks included.
+    assert!(unbound.is_empty(), "{} unbound: {:#?}", unbound.len(), &unbound[..unbound.len().min(25)]);
 }
 
 #[test]

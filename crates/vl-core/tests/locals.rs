@@ -1,0 +1,50 @@
+//! Variables declared in procedural code: the static locals of functions and of begin-end blocks
+//! are Signals in scopes of their own, named as Verilator names them in Waveform Files.
+mod common;
+use vl_core::value::Radix;
+use vl_core::{Binding, DesignDb, Session, Waveform};
+
+fn db() -> DesignDb {
+    DesignDb::open(common::golden_db("locals")).unwrap()
+}
+
+#[test]
+fn block_and_function_locals_are_signals() {
+    let db = db();
+    for p in [
+        "tb_top.add_one.seen",
+        "tb_top.unnamedblk1.a",
+        "tb_top.unnamedblk1.unnamedblk2.inner",
+        "tb_top.named_blk.count",
+        "tb_top.unnamedblk3.b",
+    ] {
+        assert!(db.signal_by_path(p).is_some(), "{p} missing");
+    }
+    assert_eq!(db.scope_by_path("tb_top.add_one").unwrap().kind, "function");
+    assert_eq!(db.scope_by_path("tb_top.unnamedblk1").unwrap().kind, "block");
+    // Automatic variables live only while the function runs: not dumped, not Signals.
+    assert!(db.scope_by_path("tb_top.twice").is_none());
+    // A function's arguments and return value are not its locals.
+    assert!(db.signal_by_path("tb_top.add_one.x").is_none());
+    assert!(db.signal_by_path("tb_top.add_one.add_one").is_none());
+}
+
+#[test]
+fn every_dumped_local_binds() {
+    let db = db();
+    for ext in ["fst", "vcd"] {
+        let w = Waveform::open(common::golden_wave("locals", ext)).unwrap();
+        let b = Binding::build(&db, w.var_paths(), &[]);
+        let unbound: Vec<_> = w.var_paths().filter(|p| b.design_signal(p).is_none()).collect();
+        assert!(unbound.is_empty(), "{ext}: {unbound:?}");
+    }
+}
+
+#[test]
+fn locals_have_values() {
+    let mut s = Session::open(common::golden_db("locals"), Some(&common::golden_wave("locals", "fst")), vec![]).unwrap();
+    let id = |s: &Session, p: &str| s.db.signal_by_path(p).unwrap().id;
+    let (a, b, seen) = (id(&s, "tb_top.unnamedblk1.a"), id(&s, "tb_top.unnamedblk3.b"), id(&s, "tb_top.add_one.seen"));
+    assert_eq!(s.values_at(&[a, b, seen], 5, Radix::Hex), vec![Some("00000003".into()), Some("5".into()), Some("00000000".into())]);
+    assert_eq!(s.values_at(&[a, b, seen], 25, Radix::Hex), vec![Some("00000004".into()), Some("a".into()), Some("00000003".into())]);
+}

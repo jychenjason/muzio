@@ -157,7 +157,8 @@ public:
             if (pkg->name == "std" || !pkg->location.valid())
                 continue;
             int64_t id = addScope(vtop, *pkg, "package", nullptr);
-            visitMembers(*pkg, id, nullptr);
+            int unnamed = 0;
+            visitMembers(*pkg, id, nullptr, hierPath(*pkg), unnamed);
         }
     }
 
@@ -207,10 +208,11 @@ private:
     }
 
     int64_t addScope(int64_t parent, const Symbol& sym, const char* kind,
-                     const DefinitionSymbol* def, Db::Val target = std::nullopt) {
+                     const DefinitionSymbol* def, Db::Val target = std::nullopt,
+                     std::optional<std::string> atPath = std::nullopt) {
         auto l = loc(sym.location);
         Loc d = def ? loc(def->location) : Loc{};
-        auto path = hierPath(sym);
+        auto path = atPath ? *atPath : hierPath(sym);
         if (def && std::string_view(kind) == "interface")
             ifaceInstances[std::string(def->name)].push_back(path);
         // Entries of a generate-for array have no name of their own; use `name[index]` from the path.
@@ -226,10 +228,25 @@ private:
     void visitInstance(const InstanceSymbol& inst, int64_t parent) {
         auto& def = inst.getDefinition();
         int64_t id = addScope(parent, inst, kindOf(def), &def);
-        visitMembers(inst.body, id, &inst.body);
+        int unnamed = 0;
+        visitMembers(inst.body, id, &inst.body, hierPath(inst), unnamed);
     }
 
-    void visitMembers(const Scope& scope, int64_t scopeId, const InstanceBodySymbol* body) {
+    // Static variables declared directly in a procedural scope (a begin-end block or a function).
+    static std::vector<const VariableSymbol*> staticLocals(const Scope& scope, const Symbol* skip) {
+        std::vector<const VariableSymbol*> out;
+        for (auto& m : scope.members())
+            if (m.kind == SymbolKind::Variable && &m != skip &&
+                m.as<VariableSymbol>().lifetime == VariableLifetime::Static)
+                out.push_back(&m.as<VariableSymbol>());
+        return out;
+    }
+
+    // `unnamed` numbers the unnamed blocks of one module that declare variables, depth first in
+    // source order: `unnamedblk1`, `unnamedblk2`... as Verilator names them in Waveform Files
+    // (SystemVerilog gives them no name).
+    void visitMembers(const Scope& scope, int64_t scopeId, const InstanceBodySymbol* body,
+                      const std::string& scopePath, int& unnamed) {
         std::unordered_map<const Symbol*, const char*> portDirs;
         if (body) {
             for (auto port : body->getPortList()) {
@@ -277,6 +294,41 @@ private:
                 case SymbolKind::Parameter:
                     addSignal(scopeId, m.as<ValueSymbol>(), "parameter", nullptr);
                     break;
+                case SymbolKind::Subroutine: {
+                    // A function's or task's static locals (not its arguments or return value).
+                    auto& sub = m.as<SubroutineSymbol>();
+                    auto vars = staticLocals(sub, sub.returnValVar);
+                    if (vars.empty())
+                        break;
+                    auto path = scopePath + "." + std::string(sub.name);
+                    int64_t id = addScope(scopeId, sub,
+                                          sub.subroutineKind == SubroutineKind::Task ? "task" : "function",
+                                          nullptr, std::nullopt, path);
+                    for (auto v : vars)
+                        addSignal(id, *v, "variable", nullptr, path + "." + std::string(v->name));
+                    break;
+                }
+                case SymbolKind::StatementBlock: {
+                    auto& sb = m.as<StatementBlockSymbol>();
+                    bool own = !staticLocals(sb, nullptr).empty();
+                    if (sb.name.empty() && !own) {
+                        // A block without declarations is no scope in the waveform: what it holds
+                        // belongs to the scope around it.
+                        visitMembers(sb, scopeId, nullptr, scopePath, unnamed);
+                        break;
+                    }
+                    std::string name = sb.name.empty() ? "unnamedblk" + std::to_string(++unnamed)
+                                                       : std::string(sb.name);
+                    auto path = scopePath + "." + name;
+                    int64_t id = db.insert(
+                        "INSERT INTO scopes(parent_id,name,path,kind,file,line,col) VALUES(?,?,?,?,?,?,?)",
+                        {scopeId, name, path, std::string("block"), loc(sb.location).file,
+                         loc(sb.location).line, loc(sb.location).col});
+                    for (auto v : staticLocals(sb, nullptr))
+                        addSignal(id, *v, "variable", nullptr, path + "." + std::string(v->name));
+                    visitMembers(sb, id, nullptr, path, unnamed);
+                    break;
+                }
                 default:
                     break;
             }
@@ -287,13 +339,15 @@ private:
         if (gb.isUninstantiated)
             return;
         int64_t id = addScope(parent, gb, "generate", nullptr);
-        visitMembers(gb, id, nullptr);
+        int unnamed = 0;
+        visitMembers(gb, id, nullptr, hierPath(gb), unnamed);
     }
 
-    void addSignal(int64_t scopeId, const ValueSymbol& v, const char* kind, const char* dir) {
+    void addSignal(int64_t scopeId, const ValueSymbol& v, const char* kind, const char* dir,
+                   std::optional<std::string> atPath = std::nullopt) {
         auto& type = v.getType();
         auto l = loc(v.location);
-        auto path = hierPath(v);
+        auto path = atPath ? *atPath : hierPath(v);
         int64_t sid = insertSignal(scopeId, std::nullopt, std::string(v.name), path, kind, dir,
                                    type, l);
         valueSignals.emplace_back(&v, sid);

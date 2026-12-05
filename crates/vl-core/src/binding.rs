@@ -128,7 +128,19 @@ fn detect_root_offset(db: &DesignDb, wave_paths: &[&str]) -> Vec<ScopeBindingRul
 /// Normalizes simulator naming differences: `g_blk(3)` → `g_blk[3]`, and FST array
 /// elements stored as a scope (`chain.[0]`) → `chain[0]`.
 fn normalize(path: &str) -> String {
-    let path = path.replace(".[", "[");
+    let mut path = path.replace(".[", "[");
+    // wellen names the first element of a 2-D array `x.[0].x.[0].` (the element's name read as a
+    // scope, then an empty name): `x[0][0]`.
+    if let Some(p) = path.strip_suffix('.') {
+        path = p.to_string();
+        if let Some((head, last)) = path.rsplit_once('.') {
+            let prev = head.rsplit_once('.').map_or(head, |(_, p)| p);
+            let base = |s: &str| s.split('[').next().unwrap_or("").to_string();
+            if prev.contains('[') && last.contains('[') && base(prev) == base(last) {
+                path = format!("{head}{}", &last[base(last).len()..]);
+            }
+        }
+    }
     let mut out = String::with_capacity(path.len());
     let mut chars = path.chars().peekable();
     while let Some(c) = chars.next() {
@@ -155,5 +167,6 @@ mod tests {
         assert_eq!(normalize("a.g(0).b(12).x"), "a.g[0].b[12].x");
         assert_eq!(normalize("a.chain.[2]"), "a.chain[2]");
         assert_eq!(normalize("a.f(x)"), "a.f(x)");
+        assert_eq!(normalize("a.x.[0].x.[0]."), "a.x[0][0]");
     }
 }
