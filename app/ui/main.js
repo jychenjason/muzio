@@ -85,6 +85,8 @@ function treeNode(s, depth) {
   el.querySelector(".twist").onclick = (e) => { e.stopPropagation(); toggle(s.id); };
   el.onclick = () => selectScope(s.id);
   el.ondblclick = () => toggle(s.id);
+  // Dropped on the waveform: the Instance's signals.
+  el.onmousedown = (e) => { if (!e.target.classList.contains("twist")) startDrag(e, { kind: "signal", scope: s.id, label: `${s.path} (signals)` }); };
   return wrap;
 }
 function hasScopeKids(s) { return s.has_children && s.kind !== "interface_port"; }
@@ -303,25 +305,30 @@ const earlyDone = new Map();
 function onJobDone(event, handle) {
   window.__TAURI__.event.listen(event, (e) => {
     if (handle(e.payload)) return;
-    earlyDone.set(e.payload.id, e.payload);
+    earlyDone.set(`${e.payload.id}:${e.payload.key ?? ""}`, e.payload);
     if (earlyDone.size > 64) earlyDone.delete(earlyDone.keys().next().value);
   });
 }
-function takeEarly(id) {
-  const d = earlyDone.get(id);
-  earlyDone.delete(id);
+function takeEarly(id, key = "") {
+  const d = earlyDone.get(`${id}:${key}`);
+  earlyDone.delete(`${id}:${key}`);
   return d;
 }
 
 // ---------- waveform rows: Tracks read in the background ----------
 // A row keeps drawing what it has while a new window is read; a new row shows "loading".
 let nextTrackKey = 0;
-async function fetchTrack(t, view = viewReq()) {
-  const r = await call("fetch_track", { key: t.key, signal: t.row.id, radix: st.radix, view, fields: !!(t.expanded || t.fields) });
-  if (r.data) { applyTrack(t, r.data); return; }
-  t.loading = { id: r.id, progress: 0 };
-  const early = takeEarly(r.id);
-  if (early) trackDone(early);
+// Rows fetched together are read in one job, in one pass over the file.
+async function fetchTracks(ts, view = viewReq()) {
+  if (!ts.length) return;
+  const rows = ts.map((t) => ({ key: t.key, signal: t.row.id, fields: !!(t.expanded || t.fields) }));
+  const r = await call("fetch_tracks", { rows, radix: st.radix, view });
+  ts.forEach((t, i) => {
+    if (r.data[i]) { applyTrack(t, r.data[i]); return; }
+    t.loading = { id: r.id, progress: 0 };
+    const early = takeEarly(r.id, t.key);
+    if (early) trackDone(early);
+  });
 }
 function applyTrack(t, d) {
   t.track = d.track;
@@ -344,19 +351,28 @@ setInterval(async () => {
   drawWaves();
 }, 150);
 
-async function addSignal(id) {
-  const row = await call("signal_row", { signal: id });
-  if (!row) return;
-  // An unpacked array adds its elements.
-  if (row.elements.length && !row.bound) { for (const e of row.elements) await addSignal(e); return; }
-  const t = { key: `t${++nextTrackKey}`, row, track: { changes: [], wave_path: null }, expanded: false, fields: null, value: null, loading: null };
-  st.tracks.push(t);
+/// Adds a row for each of `ids` (an unpacked array adds its elements) and reads them together.
+async function addSignals(ids, { fetch = true } = {}) {
+  const added = [];
+  const push = async (id) => {
+    const row = await call("signal_row", { signal: id });
+    if (!row) return;
+    if (row.elements.length && !row.bound) { for (const e of row.elements) await push(e); return; }
+    const t = { key: `t${++nextTrackKey}`, row, track: { changes: [], wave_path: null }, expanded: false, fields: null, value: null, loading: null };
+    st.tracks.push(t);
+    added.push(t);
+  };
+  for (const id of ids) await push(id);
   renderWaveRows();
-  await fetchTrack(t);
+  if (!fetch || !added.length) return added;
+  await fetchTracks(added);
   await refreshValues();
   renderWaveRows();
-  status(row.bound ? `Added ${row.path}` : `${row.path} is Unbound: no data in the Waveform File`);
+  const row = added[0].row;
+  status(added.length > 1 ? `Added ${added.length} signals` : row.bound ? `Added ${row.path}` : `${row.path} is Unbound: no data in the Waveform File`);
+  return added;
 }
+const addSignal = (id) => addSignals([id]);
 
 /// The window the waveform shows, at its pixel resolution; tracks are fetched for it.
 function viewReq() {
@@ -366,7 +382,7 @@ function viewReq() {
 
 async function refetchTracks() {
   const view = viewReq();
-  await Promise.all(st.tracks.map((t) => fetchTrack(t, view)));
+  await fetchTracks(st.tracks, view);
   await refreshValues();
   renderWaveRows();
 }
@@ -436,7 +452,7 @@ function renderWaveRows() {
 async function toggleStruct(ti) {
   const t = st.tracks[ti];
   t.expanded = !t.expanded;
-  if (t.expanded && !t.fields) await fetchTrack(t);
+  if (t.expanded && !t.fields) await fetchTracks([t]);
   renderWaveRows();
 }
 
@@ -712,7 +728,16 @@ document.addEventListener("mouseup", (e) => {
 let suppressClick = false;
 document.addEventListener("click", (e) => { if (suppressClick) { e.stopPropagation(); e.preventDefault(); } }, true);
 
-dropZone($("wave-pane"), "signal", (p) => addSignal(p.signal));
+dropZone($("wave-pane"), "signal", (p) => (p.scope != null ? addScopeSignals(p.scope) : addSignal(p.signal)));
+
+/// The signals declared in a scope (not its parameters, nor those of Instances below it), read
+/// together.
+async function addScopeSignals(scope) {
+  const kids = await call("children", { scope });
+  const ids = kids.signals.filter((g) => g.kind !== "parameter").map((g) => g.id);
+  if (!ids.length) { status("No signals in this scope"); return; }
+  await addSignals(ids);
+}
 for (const el of document.querySelectorAll(".drop-rtl")) dropZone(el, "wave", (p) => jumpToSignal(p.signal));
 
 // ---------- Trace Driver / Trace Load ----------
@@ -896,8 +921,8 @@ async function restoreSession(ui) {
   for (const s of ui.signals ?? []) {
     const id = await call("signal_by_path", { path: s.path });
     if (id == null) { missing.push(s.path); continue; }
-    await addSignal(id);
-    if (s.expanded) await toggleStruct(st.tracks.length - 1);
+    const [t] = await addSignals([id], { fetch: false });
+    if (t && s.expanded) t.expanded = true;
   }
   if (ui.scope) { const id = await revealScope(ui.scope); if (id != null) await selectScope(id); }
   await refetchTracks();

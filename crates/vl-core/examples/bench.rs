@@ -44,7 +44,7 @@ fn main() {
         let setup = t.elapsed();
         if let vl_core::session::Fetch::Job(job) = fetch {
             let t = Instant::now();
-            let d = job.run(&vl_core::search::Control::default()).unwrap();
+            let d = job.run(&vl_core::search::Control::default()).unwrap().pop().unwrap().1;
             println!("track job {p:<52} setup {setup:>7.1?} (Session held), run {:>7.1?} (free)  {} entries", t.elapsed(), d.track.changes.len());
         }
     }

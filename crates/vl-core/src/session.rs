@@ -122,36 +122,76 @@ pub enum Fetch {
 /// Reads a track window from the FST file through a reader of its own, without the Session.
 pub struct TrackJob {
     path: std::path::PathBuf,
-    sig: crate::search::Sig,
-    signal: SignalId,
-    wave_path: String,
+    items: Vec<TrackItem>,
     view: View,
     radix: Radix,
-    fields: bool,
     db: std::sync::Arc<DesignDb>,
 }
 
+/// One row of a [`TrackJob`]: its place in the request, and what to read for it.
+struct TrackItem {
+    slot: usize,
+    sig: crate::search::Sig,
+    signal: SignalId,
+    wave_path: String,
+    fields: bool,
+}
+
 impl TrackJob {
-    pub fn run(&self, ctl: &Control) -> std::result::Result<TrackData, Cancelled> {
-        let g = self.db.signal(self.signal).ok_or(Cancelled)?;
-        let changes = match crate::search::open_reader(&self.path) {
-            Some(mut r) => {
-                let mut hook = ctl.hook();
-                match crate::search::window(&mut r, self.sig, self.view.t0, self.view.t1, self.view.min_dt(), &mut hook) {
-                    Ok(c) => c,
-                    Err(crate::search::Stop::Aborted) => return Err(Cancelled),
-                    Err(crate::search::Stop::Unreadable) => vec![],
-                }
+    /// Reads the Tracks of all its rows in one pass over the file; each comes with its place in
+    /// the request it was made for.
+    pub fn run(&self, ctl: &Control) -> std::result::Result<Vec<(usize, TrackData)>, Cancelled> {
+        // Reading is bound by decompression: the rows are shared among a few threads, each
+        // making one pass over the file for its share.
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8).min(self.items.len()).max(1);
+        let chunk = self.items.len().div_ceil(threads);
+        let parts: Vec<&[TrackItem]> = self.items.chunks(chunk).collect();
+        let shares: Vec<std::sync::atomic::AtomicU64> = parts.iter().map(|_| Default::default()).collect();
+        let read = |k: usize, items: &[TrackItem]| -> std::result::Result<Vec<Vec<Change>>, Cancelled> {
+            let sigs: Vec<_> = items.iter().map(|i| i.sig).collect();
+            let Some(mut r) = crate::search::open_reader(&self.path) else { return Ok(vec![vec![]; sigs.len()]) };
+            let mut hook = |done: f64| {
+                shares[k].store(done.to_bits(), std::sync::atomic::Ordering::Relaxed);
+                let all: f64 = shares.iter().map(|x| f64::from_bits(x.load(std::sync::atomic::Ordering::Relaxed))).sum();
+                ctl.report(all / shares.len() as f64);
+                ctl.is_cancelled()
+            };
+            match crate::search::windows(&mut r, &sigs, self.view.t0, self.view.t1, self.view.min_dt(), &mut hook) {
+                Ok(w) => Ok(w),
+                Err(crate::search::Stop::Aborted) => Err(Cancelled),
+                Err(crate::search::Stop::Unreadable) => Ok(vec![vec![]; sigs.len()]),
             }
-            None => vec![],
         };
-        let track = track_from(&self.db, g, Some(self.wave_path.clone()), &changes, self.radix);
-        let fields = match (self.fields, g.type_id) {
-            (true, Some(tid)) => Some(fields_from(&self.db, tid, &changes, self.radix)),
-            _ => None,
+        let windows: Vec<Vec<Change>> = if parts.len() == 1 {
+            read(0, parts[0])?
+        } else {
+            let results: Vec<_> = std::thread::scope(|sc| {
+                let handles: Vec<_> = parts.iter().enumerate().map(|(k, items)| sc.spawn(move || read(k, items))).collect();
+                handles.into_iter().map(|h| h.join().unwrap_or(Err(Cancelled))).collect()
+            });
+            let mut all = Vec::with_capacity(self.items.len());
+            for r in results {
+                all.extend(r?);
+            }
+            all
         };
+        let mut out = Vec::new();
+        for (item, changes) in self.items.iter().zip(windows) {
+            let g = self.db.signal(item.signal).ok_or(Cancelled)?;
+            let track = track_from(&self.db, g, Some(item.wave_path.clone()), &changes, self.radix);
+            let fields = match (item.fields, g.type_id) {
+                (true, Some(tid)) => Some(fields_from(&self.db, tid, &changes, self.radix)),
+                _ => None,
+            };
+            out.push((item.slot, TrackData { track, fields }));
+        }
         ctl.finished();
-        Ok(TrackData { track, fields })
+        Ok(out)
+    }
+
+    /// Places in the request of the rows this job reads.
+    pub fn slots(&self) -> impl Iterator<Item = usize> + '_ {
+        self.items.iter().map(|i| i.slot)
     }
 }
 
@@ -321,24 +361,40 @@ impl Session {
     /// at once; one that is not is read from the FST file by a job that can run on another
     /// thread, without the Session.
     pub fn fetch_track(&mut self, signal: SignalId, radix: Radix, view: View, fields: bool) -> Result<Fetch> {
-        let g = self.db.signal(signal).ok_or_else(|| Error::Other(format!("no signal {signal}")))?;
-        if let (Some(wp), Some(wave)) = (self.binding.wave_path(signal), self.wave.as_ref()) {
-            if let Some(sig) = wave.unloaded(wp).and_then(|sr| wave.search_sig(sr)) {
-                return Ok(Fetch::Job(TrackJob {
-                    path: wave.path().to_path_buf(),
-                    sig,
-                    signal,
-                    wave_path: wp.to_string(),
-                    view,
-                    radix,
-                    fields: fields && g.type_id.is_some(),
-                    db: self.db.clone(),
-                }));
+        let (mut done, job) = self.fetch_tracks(&[(signal, fields)], radix, view)?;
+        Ok(match job {
+            Some(job) => Fetch::Job(job),
+            None => Fetch::Done(done.pop().flatten().expect("answered")),
+        })
+    }
+
+    /// [`Self::fetch_track`] for many rows `(signal, fields)`: the ones answered at once are
+    /// `Some`; the others are read by one job, in a single pass over the file.
+    pub fn fetch_tracks(&mut self, rows: &[(SignalId, bool)], radix: Radix, view: View) -> Result<(Vec<Option<TrackData>>, Option<TrackJob>)> {
+        let mut done = Vec::with_capacity(rows.len());
+        let mut items = Vec::new();
+        for (slot, &(signal, fields)) in rows.iter().enumerate() {
+            let g = self.db.signal(signal).ok_or_else(|| Error::Other(format!("no signal {signal}")))?;
+            if let (Some(wp), Some(wave)) = (self.binding.wave_path(signal), self.wave.as_ref()) {
+                if let Some(sig) = wave.unloaded(wp).and_then(|sr| wave.search_sig(sr)) {
+                    let fields = fields && g.type_id.is_some();
+                    items.push(TrackItem { slot, sig, signal, wave_path: wp.to_string(), fields });
+                    done.push(None);
+                    continue;
+                }
             }
+            let track = self.track(signal, radix, view)?;
+            let fields = if fields { Some(self.struct_tracks(signal, radix, view)?) } else { None };
+            done.push(Some(TrackData { track, fields }));
         }
-        let track = self.track(signal, radix, view)?;
-        let fields = if fields { Some(self.struct_tracks(signal, radix, view)?) } else { None };
-        Ok(Fetch::Done(TrackData { track, fields }))
+        let job = (!items.is_empty()).then(|| TrackJob {
+            path: self.wave.as_ref().expect("items need a waveform").path().to_path_buf(),
+            items,
+            view,
+            radix,
+            db: self.db.clone(),
+        });
+        Ok((done, job))
     }
 
     /// Values of `signals` at `time` (`None` for Unbound ones).

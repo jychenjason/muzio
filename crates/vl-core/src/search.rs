@@ -93,22 +93,37 @@ fn share(done: u64, total: u64) -> f64 {
 
 /// The entries of a track window (see [`crate::Waveform::window`]) read from the file.
 pub(crate) fn window(r: &mut Reader, sig: Sig, t0: u64, t1: u64, min_dt: u64, hook: Hook) -> Result<Vec<crate::wave::Change>, Stop> {
-    if t0 > sig.end {
-        return Ok(vec![]);
+    Ok(windows(r, &[sig], t0, t1, min_dt, hook)?.pop().unwrap_or_default())
+}
+
+/// [`window`] for many signals, in one pass over the file; one entry list per signal, in order.
+pub(crate) fn windows(r: &mut Reader, sigs: &[Sig], t0: u64, t1: u64, min_dt: u64, hook: Hook) -> Result<Vec<Vec<crate::wave::Change>>, Stop> {
+    let Some(end) = sigs.iter().map(|s| s.end).max() else { return Ok(vec![]) };
+    if t0 > end {
+        return Ok(vec![vec![]; sigs.len()]);
     }
-    let t1 = t1.min(sig.end);
-    let mut d = crate::wave::Decimator::new(t0, min_dt);
+    let t1 = t1.min(end);
+    // One decimator per handle; a handle asked for twice is read once.
+    let mut slot: HashMap<usize, usize> = HashMap::new();
+    for s in sigs {
+        let n = slot.len();
+        slot.entry(s.idx).or_insert(n);
+    }
+    let mut dec: Vec<_> = (0..slot.len()).map(|_| crate::wave::Decimator::new(t0, min_dt)).collect();
+    let mut handles: Vec<(usize, usize)> = slot.iter().map(|(h, i)| (*i, *h)).collect();
+    handles.sort_unstable();
+    let handles = handles.into_iter().map(|(_, h)| fst_reader::FstSignalHandle::from_index(h)).collect();
     let (mut n, mut aborted) = (0u32, false);
-    let filter = fst_reader::FstFilter::new(t0, t1, vec![fst_reader::FstSignalHandle::from_index(sig.idx)]);
-    let res = r.read_signals(&filter, |t, _, v| {
+    let filter = fst_reader::FstFilter::new(t0, t1, handles);
+    let res = r.read_signals(&filter, |t, h, v| {
         n = n.wrapping_add(1);
         if n % 4096 == 1 && hook(share(t.saturating_sub(t0), t1 - t0)) {
             aborted = true;
             return Err(());
         }
-        if let fst_reader::FstSignalValue::String(b) = v {
+        if let (fst_reader::FstSignalValue::String(b), Some(&i)) = (v, slot.get(&h.get_index())) {
             if t <= t1 {
-                d.change(t, b);
+                dec[i].change(t, b);
             }
         }
         Ok(())
@@ -116,7 +131,10 @@ pub(crate) fn window(r: &mut Reader, sig: Sig, t0: u64, t1: u64, min_dt: u64, ho
     match res {
         _ if aborted => Err(Stop::Aborted),
         Err(_) => Err(Stop::Unreadable),
-        Ok(()) => Ok(d.finish()),
+        Ok(()) => {
+            let out: Vec<Vec<crate::wave::Change>> = dec.into_iter().map(|d| d.finish()).collect();
+            Ok(sigs.iter().map(|s| out[slot[&s.idx]].clone()).collect())
+        }
     }
 }
 
@@ -238,6 +256,11 @@ impl Control {
             self.done.store(done.to_bits(), Ordering::Relaxed);
             self.is_cancelled()
         }
+    }
+
+    /// Records the share done without asking whether to stop.
+    pub(crate) fn report(&self, done: f64) {
+        self.done.store(done.to_bits(), Ordering::Relaxed);
     }
 
     pub(crate) fn finished(&self) {
