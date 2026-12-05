@@ -96,6 +96,18 @@ std::string fnv1a(const std::string& data) {
     return buf;
 }
 
+// Last segment of a hierarchical path (`a.b.g_stage[0]` -> `g_stage[0]`), skipping dots in brackets.
+std::string lastSegment(const std::string& path) {
+    int depth = 0;
+    for (size_t i = path.size(); i-- > 0;) {
+        char c = path[i];
+        if (c == ']') depth++;
+        else if (c == '[') depth--;
+        else if (c == '.' && depth == 0) return path.substr(i + 1);
+    }
+    return path;
+}
+
 const char* directionName(ArgumentDirection d) {
     switch (d) {
         case ArgumentDirection::In: return "in";
@@ -161,10 +173,13 @@ private:
                      const DefinitionSymbol* def, Db::Val target = std::nullopt) {
         auto l = loc(sym.location);
         Loc d = def ? loc(def->location) : Loc{};
+        auto path = sym.getHierarchicalPath();
+        // Entries of a generate-for array have no name of their own; use `name[index]` from the path.
+        std::string name = sym.name.empty() ? lastSegment(path) : std::string(sym.name);
         return db.insert(
             "INSERT INTO scopes(parent_id,name,path,kind,def_name,def_file,def_line,file,line,col,"
             "target_path) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            {parent, std::string(sym.name), sym.getHierarchicalPath(), std::string(kind),
+            {parent, name, path, std::string(kind),
              def ? Db::Val(std::string(def->name)) : std::nullopt, d.file, d.line, l.file, l.line,
              l.col, target});
     }

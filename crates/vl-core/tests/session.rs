@@ -66,3 +66,11 @@ fn struct_track_splits_fields() {
     assert_eq!(fields.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["tag", "data"]);
     assert_eq!(fields[0].1.last().unwrap().text, "7");
 }
+
+#[test]
+fn generate_array_entries_are_named_by_index() {
+    let s = session();
+    let dut = s.db.scope_by_path("tb_top.u_dut").unwrap().id;
+    let names: Vec<_> = s.children(dut).unwrap().scopes.into_iter().map(|n| n.name).collect();
+    assert_eq!(names, ["in_bus", "g_stage[0]", "g_stage[1]"]);
+}

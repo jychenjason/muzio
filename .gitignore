@@ -5,3 +5,4 @@
 golden/**/sim.fst
 golden/**/sim.vcd
 golden/**/obj_dir/
+/app/src-tauri/gen/

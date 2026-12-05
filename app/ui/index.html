@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>vl</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header id="toolbar">
+    <button id="btn-open" title="Open Filelist / Waveform File">Open…</button>
+    <button id="btn-reload" title="Reload the Waveform File (after re-running the simulation)">Reload wave</button>
+    <span class="sep"></span>
+    <label><input type="checkbox" id="sync-cursor" checked /> Cursor sync</label>
+    <label><input type="checkbox" id="sync-selection" checked /> Selection sync</label>
+    <label><input type="checkbox" id="sync-scope" checked /> Scope sync</label>
+    <span class="sep"></span>
+    <label>Radix <select id="radix">
+      <option value="hex">hex</option><option value="dec">dec</option>
+      <option value="signed">signed</option><option value="bin">bin</option>
+    </select></label>
+    <span id="title"></span>
+  </header>
+  <div id="stale" hidden>
+    <span id="stale-msg"></span> <button id="btn-reindex">Re-index</button>
+  </div>
+  <main>
+    <section id="left">
+      <div class="pane-title">Hierarchy</div>
+      <div id="tree" class="drop-rtl"></div>
+      <div class="pane-title">Signals <span id="signals-scope"></span></div>
+      <div id="signals" class="drop-rtl"></div>
+    </section>
+    <section id="source-pane" class="drop-rtl">
+      <div class="pane-title"><span id="source-title">Source</span>
+        <button id="btn-editor" title="Open in external editor ($VL_EDITOR)">Open in editor</button></div>
+      <div id="source"></div>
+    </section>
+  </main>
+  <section id="wave-pane">
+    <div id="wave-toolbar">
+      <button id="zoom-in">＋</button><button id="zoom-out">－</button><button id="zoom-fit">Fit</button>
+      <span class="sep"></span>
+      <button id="edge-prev" title="Previous change of selected signal">◀ edge</button>
+      <button id="edge-next" title="Next change of selected signal">edge ▶</button>
+      <input id="value-search" placeholder="find value (Enter)" size="14" />
+      <button id="btn-remove" title="Remove selected signals (Delete)">Remove</button>
+      <span class="sep"></span>
+      <span id="cursor-info"></span>
+    </div>
+    <div id="wave-head"><div id="wave-head-names">Signal</div><div id="wave-head-values">Value</div><canvas id="ruler" height="22"></canvas></div>
+    <div id="wave-body">
+      <div id="wave-names"></div>
+      <div id="wave-values"></div>
+      <div id="wave-canvas-wrap"><canvas id="wave-canvas"></canvas></div>
+      <div id="wave-empty">Drag signals here from the source or the Signals list.</div>
+    </div>
+  </section>
+  <footer id="status"><span id="status-msg">Ready</span><a id="diag-link" href="#"></a></footer>
+
+  <dialog id="open-dialog">
+    <form method="dialog">
+      <h3>Open design</h3>
+      <label>Working dir <input name="cwd" size="60" /></label>
+      <label>Filelist (-f) <input name="filelist" size="60" /></label>
+      <label>Top <input name="top" size="30" /></label>
+      <label>Waveform File (VCD/FST) <input name="wave" size="60" /></label>
+      <menu><button value="cancel">Cancel</button><button value="ok" id="open-ok">Open</button></menu>
+    </form>
+  </dialog>
+  <dialog id="diag-dialog"><form method="dialog"><h3>Diagnostics</h3><div id="diag-list"></div><menu><button>Close</button></menu></form></dialog>
+  <script src="main.js"></script>
+</body>
+</html>

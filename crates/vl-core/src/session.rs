@@ -21,6 +21,7 @@ pub struct ScopeNode {
     pub path: String,
     pub kind: String,
     pub def_name: Option<String>,
+    pub target_path: Option<String>,
     pub has_children: bool,
 }
 
@@ -117,6 +118,7 @@ impl Session {
                 path: c.path.clone(),
                 kind: c.kind.clone(),
                 def_name: c.def_name.clone(),
+                target_path: c.target_path.clone(),
                 has_children: !c.children.is_empty() || !c.signals.is_empty(),
             })
             .collect();

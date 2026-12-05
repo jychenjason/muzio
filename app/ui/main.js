@@ -1,0 +1,616 @@
+// vl frontend: hierarchy, source view with Annotations, waveform, and the links between them.
+"use strict";
+const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+const $ = (id) => document.getElementById(id);
+const ROW_H = 22;
+
+const st = {
+  info: null,
+  radix: "hex",
+  sync: { cursor: true, selection: true, scope: true },
+  scope: null, // selected scope id
+  source: null, // {instance, file, line, text, module, scope_path}
+  names: new Map(), // identifier -> signal id, for the source shown
+  ann: new Map(), // identifier -> value text at the Cursor
+  selected: null, // selected signal id
+  cursor: 0,
+  markers: [],
+  view: { t0: 0, t1: 1 },
+  tracks: [], // {row, track, expanded, fields}
+  selectedRows: new Set(), // track indices
+};
+
+// ---------- status / errors ----------
+function status(msg) { $("status-msg").textContent = msg; }
+async function call(cmd, args) {
+  try { return await invoke(cmd, args); }
+  catch (e) { status(`${cmd}: ${e}`); throw e; }
+}
+
+// ---------- open ----------
+async function openDesign(req) {
+  status("Indexing / loading…");
+  st.info = await call("open_design", { req });
+  afterOpen(req);
+}
+function afterOpen(req) {
+  const i = st.info;
+  $("title").textContent = [req.filelist && `-f ${req.filelist}`, req.top && `-top ${req.top}`, req.wave].filter(Boolean).join("  ");
+  $("stale").hidden = i.stale_files.length === 0;
+  $("stale-msg").textContent = `Design Database is stale: ${i.stale_files.length} source file(s) changed.`;
+  $("diag-link").textContent = i.errors + i.warnings ? `${i.errors} error(s), ${i.warnings} warning(s)` : "";
+  st.view = { t0: 0, t1: Math.max(1, i.end_time) };
+  st.cursor = Math.min(st.cursor, i.end_time);
+  renderTree();
+  status(`Loaded. End time ${fmtTime(i.end_time)}` + (i.auto_rules.length ? `; binding root offset ${i.auto_rules.map(r => r.wave_scope + "→" + r.design_scope).join(", ")}` : ""));
+}
+
+function fmtTime(t) {
+  const fs = t * (st.info ? st.info.timescale_fs : 1000);
+  const units = [[1e15, "s"], [1e12, "ms"], [1e9, "us"], [1e6, "ns"], [1e3, "ps"], [1, "fs"]];
+  for (const [d, u] of units) if (fs >= d || d === 1) return `${+(fs / d).toFixed(3)}${u}`;
+}
+
+// ---------- hierarchy ----------
+const treeNodes = new Map(); // scope id -> {el, childrenEl, loaded, node}
+
+async function renderTree() {
+  const tree = $("tree");
+  tree.innerHTML = "";
+  treeNodes.clear();
+  const kids = await call("children", { scope: st.info.root });
+  for (const s of kids.scopes) tree.appendChild(treeNode(s, 0));
+  if (kids.scopes.length) {
+    await toggle(kids.scopes[0].id, true);
+    await selectScope(kids.scopes[0].id);
+  }
+}
+
+function treeNode(s, depth) {
+  const wrap = document.createElement("div");
+  const el = document.createElement("div");
+  el.className = "node";
+  el.style.paddingLeft = `${4 + depth * 14}px`;
+  const label = s.kind === "generate" ? s.name : `${s.name}`;
+  const def = s.def_name && s.kind !== "interface_port" ? `(${s.def_name})` : s.kind === "interface_port" ? "(port)" : "";
+  el.innerHTML = `<span class="twist">${hasScopeKids(s) ? "▸" : ""}</span>${esc(label)}<span class="kind ${s.kind}">${esc(def)}</span>`;
+  el.title = s.path;
+  const childrenEl = document.createElement("div");
+  childrenEl.hidden = true;
+  wrap.append(el, childrenEl);
+  treeNodes.set(s.id, { el, childrenEl, loaded: false, node: s, depth });
+  el.querySelector(".twist").onclick = (e) => { e.stopPropagation(); toggle(s.id); };
+  el.onclick = () => selectScope(s.id);
+  el.ondblclick = () => toggle(s.id);
+  return wrap;
+}
+function hasScopeKids(s) { return s.has_children && s.kind !== "interface_port"; }
+
+async function toggle(id, open) {
+  const t = treeNodes.get(id);
+  if (!t) return;
+  if (!t.loaded) {
+    const kids = await call("children", { scope: id });
+    for (const c of kids.scopes) t.childrenEl.appendChild(treeNode(c, t.depth + 1));
+    t.loaded = true;
+    if (!kids.scopes.length) t.el.querySelector(".twist").textContent = "";
+  }
+  t.childrenEl.hidden = open === undefined ? !t.childrenEl.hidden : !open;
+  if (t.el.querySelector(".twist").textContent) t.el.querySelector(".twist").textContent = t.childrenEl.hidden ? "▸" : "▾";
+}
+
+/// Expands the tree down to `path` and returns its scope id.
+async function revealScope(path) {
+  let level = [...treeNodes.values()].filter((t) => t.depth === 0);
+  for (;;) {
+    const hit = level.find((t) => path === t.node.path || path.startsWith(t.node.path + ".") || path.startsWith(t.node.path + "["));
+    if (!hit) return null;
+    if (hit.node.path === path) { hit.el.scrollIntoView({ block: "nearest" }); return hit.node.id; }
+    await toggle(hit.node.id, true);
+    level = [...treeNodes.values()].filter((t) => t.depth === hit.depth + 1 && t.el.parentElement.parentElement === hit.childrenEl);
+  }
+}
+
+async function selectScope(id) {
+  for (const t of treeNodes.values()) t.el.classList.toggle("selected", t.node.id === id);
+  st.scope = id;
+  const node = treeNodes.get(id)?.node;
+  // An interface port shows the interface Instance it connects to.
+  const kids = await call("children", { scope: id });
+  renderSignals(kids.signals, node);
+  if (st.sync.scope) await showSource(id);
+}
+
+function renderSignals(signals, node) {
+  $("signals-scope").textContent = node ? node.path : "";
+  const box = $("signals");
+  box.innerHTML = "";
+  if (node && node.kind === "interface_port") {
+    box.innerHTML = `<div class="sigrow" style="color:var(--dim)">connected to ${esc(node.target_path || "interface instance")}</div>`;
+  }
+  for (const g of signals) {
+    const el = document.createElement("div");
+    el.className = "sigrow" + (g.bound || g.elements.length ? "" : " unbound") + (g.id === st.selected ? " selected" : "");
+    el.dataset.signal = g.id;
+    el.innerHTML = `<span class="dir">${esc(g.direction || (g.kind === "parameter" ? "param" : ""))}</span><span class="nm">${esc(g.name)}</span><span class="ty">${esc(g.ty)}</span>`;
+    el.title = g.bound ? g.path : `${g.path} (Unbound: not in the Waveform File)`;
+    el.onmousedown = (e) => startDrag(e, { kind: "signal", signal: g.id, label: g.path });
+    el.onclick = () => selectSignal(g.id, "rtl");
+    el.ondblclick = () => addSignal(g.id);
+    box.appendChild(el);
+  }
+}
+
+// ---------- source view ----------
+const KEYWORDS = new Set("module endmodule interface endinterface package endpackage import input output inout logic wire reg bit int integer always always_ff always_comb always_latch assign begin end if else case endcase for genvar generate endgenerate parameter localparam typedef enum struct packed modport initial posedge negedge or and not function endfunction task endtask return default unique priority".split(" "));
+
+async function showSource(scopeId, line) {
+  const src = await call("scope_source", { scope: scopeId });
+  const changed = !st.source || st.source.file !== src.file || st.source.instance !== src.instance;
+  st.source = src;
+  $("source-title").textContent = src.file ? `${src.scope_path}  —  ${src.module ?? ""}  (${src.file})` : src.scope_path || "Source";
+  // Names of the Signals visible in this Instance's source (own + generate blocks).
+  if (changed) {
+    st.names = new Map();
+    await collectNames(src.instance);
+  }
+  await refreshAnnotations(false);
+  renderSource();
+  scrollToLine(line ?? src.line);
+}
+
+async function collectNames(scopeId) {
+  const kids = await call("children", { scope: scopeId });
+  for (const g of kids.signals) if (!st.names.has(g.name)) st.names.set(g.name, g.id);
+  for (const s of kids.scopes) if (s.kind === "generate") await collectNames(s.id);
+}
+
+async function refreshAnnotations(render = true) {
+  st.ann = new Map();
+  if (!st.source || !st.info || !st.info.wave) return;
+  const list = await call("annotations", { scope: st.source.instance, time: Math.round(st.cursor), radix: st.radix });
+  for (const a of list) st.ann.set(a.name, a.text);
+  if (render) renderSource(true);
+}
+
+function renderSource(keepScroll) {
+  const box = $("source");
+  const top = box.scrollTop;
+  box.innerHTML = "";
+  const text = st.source?.text;
+  if (text == null) { box.textContent = st.source?.file ? "(cannot read file)" : "(no source)"; return; }
+  const frag = document.createDocumentFragment();
+  let inBlock = false;
+  text.split("\n").forEach((line, i) => {
+    const el = document.createElement("div");
+    el.className = "ln";
+    el.dataset.line = i + 1;
+    const r = highlight(line, inBlock);
+    inBlock = r.inBlock;
+    el.innerHTML = `<span class="no">${i + 1}</span><span>${r.html}</span>`;
+    frag.appendChild(el);
+  });
+  box.appendChild(frag);
+  if (keepScroll) box.scrollTop = top;
+  markSelectedInSource();
+}
+
+function highlight(line, inBlock) {
+  let html = "";
+  let i = 0;
+  while (i < line.length) {
+    if (inBlock) {
+      const end = line.indexOf("*/", i);
+      const stop = end < 0 ? line.length : end + 2;
+      html += `<span class="cm">${esc(line.slice(i, stop))}</span>`;
+      i = stop;
+      inBlock = end < 0;
+      continue;
+    }
+    const rest = line.slice(i);
+    if (rest.startsWith("//")) { html += `<span class="cm">${esc(rest)}</span>`; break; }
+    if (rest.startsWith("/*")) { inBlock = true; continue; }
+    const id = /^[A-Za-z_][A-Za-z0-9_$]*/.exec(rest);
+    if (id) {
+      const w = id[0];
+      if (KEYWORDS.has(w)) html += `<span class="kw">${w}</span>`;
+      // `.name` is a port of the instantiated module or a member, not this scope's Signal.
+      else if (st.names.has(w) && !/\.\s*$/.test(line.slice(0, i))) {
+        const sid = st.names.get(w);
+        html += `<span class="sig" data-signal="${sid}">${w}</span>`;
+        // Unpacked arrays: show each bound element's value.
+        if (st.ann.has(w)) html += `<span class="ann">${esc(st.ann.get(w))}</span>`;
+        else {
+          const els = [...st.ann.keys()].filter((k) => k.startsWith(w + "["));
+          if (els.length) html += `<span class="ann">{${els.map((k) => esc(st.ann.get(k))).join(",")}}</span>`;
+        }
+      } else html += w;
+      i += w.length;
+      continue;
+    }
+    const num = /^(\d+'[sS]?[bBoOdDhH][0-9a-fA-FxXzZ_]+|'[01xXzZ]|\d+)/.exec(rest);
+    if (num) { html += `<span class="num">${esc(num[0])}</span>`; i += num[0].length; continue; }
+    html += esc(line[i]);
+    i++;
+  }
+  return { html, inBlock };
+}
+
+function scrollToLine(line) {
+  if (!line) return;
+  const el = $("source").querySelector(`.ln[data-line="${line}"]`);
+  if (!el) return;
+  $("source").querySelectorAll(".ln.hl").forEach((e) => e.classList.remove("hl"));
+  el.classList.add("hl");
+  el.scrollIntoView({ block: "center" });
+}
+
+function markSelectedInSource() {
+  $("source").querySelectorAll(".sig").forEach((e) => e.classList.toggle("selected", Number(e.dataset.signal) === st.selected));
+}
+
+$("source").addEventListener("mousedown", (e) => {
+  const sid = e.target.dataset?.signal;
+  if (sid) { e.preventDefault(); startDrag(e, { kind: "signal", signal: Number(sid), label: e.target.textContent }); }
+});
+$("source").addEventListener("click", (e) => {
+  const sid = e.target.dataset?.signal;
+  if (sid) selectSignal(Number(sid), "rtl");
+});
+$("source").addEventListener("dblclick", (e) => {
+  const sid = e.target.dataset?.signal;
+  if (sid) addSignal(Number(sid));
+});
+
+// ---------- selection ----------
+function selectSignal(id, from) {
+  st.selected = id;
+  if (from === "rtl" || st.sync.selection) {
+    markSelectedInSource();
+    $("signals").querySelectorAll(".sigrow").forEach((e) => e.classList.toggle("selected", Number(e.dataset.signal) === id));
+  }
+  if (from === "wave" || st.sync.selection) {
+    st.selectedRows = new Set(st.tracks.map((t, i) => (t.row.id === id ? i : -1)).filter((i) => i >= 0));
+    renderWaveRows();
+  }
+}
+
+/// RTL side of a waveform → RTL link: reveal the Signal's Instance and its declaration.
+async function jumpToSignal(signalId) {
+  const t = await call("signal_target", { signal: signalId });
+  if (!t) return;
+  const scope = await revealScope(t.scope_path);
+  if (scope != null) {
+    for (const n of treeNodes.values()) n.el.classList.toggle("selected", n.node.id === scope);
+    st.scope = scope;
+    const kids = await call("children", { scope });
+    renderSignals(kids.signals, treeNodes.get(scope)?.node);
+  }
+  await showSource(t.scope, t.loc?.line);
+  selectSignal(signalId, "rtl");
+  status(`${t.path}  →  ${t.loc ? `${t.loc.file}:${t.loc.line}` : "no source location"}`);
+}
+
+// ---------- waveform ----------
+async function addSignal(id) {
+  const row = await call("signal_row", { signal: id });
+  if (!row) return;
+  // An unpacked array adds its elements.
+  if (row.elements.length && !row.bound) { for (const e of row.elements) await addSignal(e); return; }
+  const track = await call("track", { signal: id, radix: st.radix });
+  st.tracks.push({ row, track, expanded: false, fields: null });
+  renderWaveRows();
+  status(row.bound ? `Added ${row.path}` : `${row.path} is Unbound: no data in the Waveform File`);
+}
+
+async function refetchTracks() {
+  for (const t of st.tracks) {
+    t.track = await call("track", { signal: t.row.id, radix: st.radix });
+    if (t.fields) t.fields = await call("struct_tracks", { signal: t.row.id, radix: st.radix });
+  }
+  renderWaveRows();
+}
+
+/// Flattened visible rows: tracks, plus struct fields of expanded tracks.
+function visibleRows() {
+  const rows = [];
+  st.tracks.forEach((t, i) => {
+    rows.push({ ti: i, name: t.row.path, changes: t.track.changes, width: t.row.width, t });
+    if (t.expanded && t.fields) for (const [n, ch] of t.fields) rows.push({ ti: i, field: n, name: n, changes: ch, width: 2 });
+  });
+  return rows;
+}
+
+function valueAt(changes, time) {
+  let lo = 0, hi = changes.length - 1, ans = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (changes[m].time <= time) { ans = m; lo = m + 1; } else hi = m - 1; }
+  return ans < 0 ? null : changes[ans];
+}
+
+function renderWaveRows() {
+  const rows = visibleRows();
+  const names = $("wave-names"), vals = $("wave-values");
+  names.innerHTML = ""; vals.innerHTML = "";
+  $("wave-empty").hidden = rows.length > 0;
+  for (const r of rows) {
+    const sel = st.selectedRows.has(r.ti) && !r.field;
+    const n = document.createElement("div");
+    n.className = "row" + (r.field ? " field" : "") + (sel ? " selected" : "") + (!r.field && !r.t.row.bound ? " nodata" : "");
+    const twist = !r.field && r.t.row.is_struct ? `<span class="twist">${r.t.expanded ? "▾" : "▸"}</span>` : "";
+    n.innerHTML = twist + esc(r.field ? `.${r.name}` : r.name) + (!r.field && !r.t.row.bound ? " (no data)" : "");
+    n.title = r.field ? r.name : `${r.t.row.path}${r.t.track.wave_path && r.t.track.wave_path !== r.t.row.path ? `\nwave: ${r.t.track.wave_path}` : ""}`;
+    if (!r.field) {
+      n.onmousedown = (e) => startDrag(e, { kind: "wave", signal: r.t.row.id, label: r.t.row.path });
+      n.onclick = (e) => {
+        if (e.target.classList.contains("twist")) return toggleStruct(r.ti);
+        if (e.ctrlKey) st.selectedRows.has(r.ti) ? st.selectedRows.delete(r.ti) : st.selectedRows.add(r.ti);
+        else st.selectedRows = new Set([r.ti]);
+        selectSignal(r.t.row.id, "wave");
+      };
+      n.ondblclick = () => jumpToSignal(r.t.row.id);
+    }
+    names.appendChild(n);
+    const v = document.createElement("div");
+    v.className = "row" + (sel ? " selected" : "");
+    v.textContent = valueAt(r.changes, st.cursor)?.text ?? "";
+    vals.appendChild(v);
+  }
+  drawWaves();
+}
+
+async function toggleStruct(ti) {
+  const t = st.tracks[ti];
+  if (!t.fields) t.fields = await call("struct_tracks", { signal: t.row.id, radix: st.radix });
+  t.expanded = !t.expanded;
+  renderWaveRows();
+}
+
+function canvasSetup(canvas, h) {
+  const dpr = window.devicePixelRatio || 1;
+  // Both canvases span the waveform column, whose width the wrapper defines.
+  const w = $("wave-canvas-wrap").clientWidth;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  canvas.style.width = `${w}px`; canvas.style.height = `${h}px`;
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w };
+}
+const xOf = (t, w) => ((t - st.view.t0) / (st.view.t1 - st.view.t0)) * w;
+const tOf = (x, w) => st.view.t0 + (x / w) * (st.view.t1 - st.view.t0);
+
+function drawWaves() {
+  const rows = visibleRows();
+  const canvas = $("wave-canvas");
+  const { ctx, w } = canvasSetup(canvas, Math.max(rows.length * ROW_H, 40));
+  const css = getComputedStyle(document.documentElement);
+  const color = (n) => css.getPropertyValue(n).trim();
+  ctx.font = "11px 'DejaVu Sans Mono', monospace";
+  ctx.textBaseline = "middle";
+  rows.forEach((r, i) => {
+    const y0 = i * ROW_H + 3, y1 = (i + 1) * ROW_H - 3, ym = (y0 + y1) / 2;
+    if (st.selectedRows.has(r.ti) && !r.field) { ctx.fillStyle = color("--sel"); ctx.fillRect(0, i * ROW_H, w, ROW_H); }
+    const ch = r.changes;
+    if (!ch.length) return;
+    for (let k = 0; k < ch.length; k++) {
+      const a = Math.max(xOf(ch[k].time, w), -2);
+      const b = Math.min(k + 1 < ch.length ? xOf(ch[k + 1].time, w) : xOf(st.info.end_time, w), w + 2);
+      if (b < 0 || a > w) continue;
+      const bits = ch[k].bits;
+      const unk = /[xX]/.test(bits) ? "--x" : /[zZ]/.test(bits) ? "--z" : null;
+      ctx.strokeStyle = color(unk || "--wave");
+      ctx.beginPath();
+      if (r.width === 1 && !unk) {
+        const y = bits === "1" ? y0 : y1;
+        ctx.moveTo(a, y); ctx.lineTo(b, y);
+        if (k + 1 < ch.length && ch[k + 1].bits !== bits) { const yn = ch[k + 1].bits === "1" ? y0 : y1; ctx.lineTo(b, yn); }
+        ctx.stroke();
+      } else {
+        const s = Math.min(3, (b - a) / 2);
+        ctx.moveTo(a, ym); ctx.lineTo(a + s, y0); ctx.lineTo(b - s, y0); ctx.lineTo(b, ym); ctx.lineTo(b - s, y1); ctx.lineTo(a + s, y1); ctx.closePath();
+        ctx.stroke();
+        const txt = ch[k].text;
+        const room = b - a - 8;
+        if (room > 8) {
+          ctx.fillStyle = color("--fg");
+          const tw = ctx.measureText(txt).width;
+          const shown = tw <= room ? txt : txt.slice(0, Math.max(1, Math.floor((room / tw) * txt.length) - 1)) + "…";
+          ctx.fillText(shown, Math.max(a, 0) + 4 + Math.max(0, (Math.min(b, w) - Math.max(a, 0) - 8 - ctx.measureText(shown).width) / 2), ym);
+        }
+      }
+    }
+  });
+  const h = canvas.height;
+  for (const m of st.markers) { ctx.strokeStyle = color("--marker"); ctx.setLineDash([4, 3]); vline(ctx, xOf(m, w), h); }
+  ctx.setLineDash([]);
+  ctx.strokeStyle = color("--cursor");
+  vline(ctx, xOf(st.cursor, w), h);
+  drawRuler();
+  const delta = st.markers.length ? `   Δ(marker) ${fmtTime(Math.abs(st.cursor - st.markers[st.markers.length - 1]))}` : "";
+  $("cursor-info").textContent = `Cursor ${fmtTime(st.cursor)}${delta}   view ${fmtTime(st.view.t0)}–${fmtTime(st.view.t1)}`;
+}
+function vline(ctx, x, h) { ctx.beginPath(); ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); ctx.stroke(); }
+
+function drawRuler() {
+  const { ctx, w } = canvasSetup($("ruler"), 22);
+  const span = st.view.t1 - st.view.t0;
+  const target = span / Math.max(1, w / 90);
+  const step = [1, 2, 5].map((m) => m * 10 ** Math.floor(Math.log10(target))).find((s) => s >= target) || 10 ** Math.ceil(Math.log10(target));
+  ctx.strokeStyle = "#5a606b"; ctx.fillStyle = "#8a909b"; ctx.font = "10px monospace"; ctx.textBaseline = "top";
+  for (let t = Math.ceil(st.view.t0 / step) * step; t <= st.view.t1; t += step) {
+    const x = xOf(t, w);
+    ctx.beginPath(); ctx.moveTo(x + 0.5, 14); ctx.lineTo(x + 0.5, 22); ctx.stroke();
+    ctx.fillText(fmtTime(t), x + 2, 2);
+  }
+  ctx.strokeStyle = "#ffd34f";
+  vline(ctx, xOf(st.cursor, w), 22);
+}
+
+function setCursor(t) {
+  st.cursor = Math.max(0, Math.min(st.info?.end_time ?? 0, Math.round(t)));
+  renderWaveRows();
+  if (st.sync.cursor) refreshAnnotations();
+}
+
+function zoom(factor, center) {
+  const span = st.view.t1 - st.view.t0;
+  const c = center ?? st.cursor;
+  const ns = Math.max(4, Math.min((st.info?.end_time || 1) * 1.05, span * factor));
+  const r = (c - st.view.t0) / span;
+  st.view.t0 = Math.max(0, c - r * ns);
+  st.view.t1 = st.view.t0 + ns;
+  drawWaves();
+}
+
+$("wave-canvas").addEventListener("mousedown", (e) => {
+  const w = e.currentTarget.clientWidth;
+  const t = tOf(e.offsetX, w);
+  if (e.shiftKey) { st.markers.push(Math.round(t)); drawWaves(); return; }
+  setCursor(t);
+  const row = Math.floor(e.offsetY / ROW_H);
+  const r = visibleRows()[row];
+  if (r && !r.field) { st.selectedRows = new Set([r.ti]); selectSignal(r.t.row.id, "wave"); }
+});
+$("wave-canvas").addEventListener("wheel", (e) => {
+  if (!e.ctrlKey && !e.shiftKey) return; // vertical scroll of the rows
+  e.preventDefault();
+  const w = e.currentTarget.clientWidth;
+  if (e.ctrlKey) zoom(e.deltaY > 0 ? 1.25 : 0.8, tOf(e.offsetX, w));
+  else {
+    const span = st.view.t1 - st.view.t0;
+    const d = (e.deltaY / 400) * span;
+    st.view.t0 = Math.max(0, st.view.t0 + d);
+    st.view.t1 = st.view.t0 + span;
+    drawWaves();
+  }
+}, { passive: false });
+$("zoom-in").onclick = () => zoom(0.5);
+$("zoom-out").onclick = () => zoom(2);
+$("zoom-fit").onclick = () => { st.view = { t0: 0, t1: Math.max(1, st.info?.end_time ?? 1) }; drawWaves(); };
+
+function selectedTrack() { const i = [...st.selectedRows][0]; return i === undefined ? null : st.tracks[i]; }
+$("edge-next").onclick = () => {
+  const t = selectedTrack(); if (!t) return;
+  const c = t.track.changes.find((c) => c.time > st.cursor); if (c) setCursor(c.time);
+};
+$("edge-prev").onclick = () => {
+  const t = selectedTrack(); if (!t) return;
+  const c = [...t.track.changes].reverse().find((c) => c.time < st.cursor); if (c) setCursor(c.time);
+};
+$("value-search").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const t = selectedTrack(); const q = e.target.value.trim().toLowerCase(); if (!t || !q) return;
+  const c = t.track.changes.find((c) => c.time > st.cursor && c.text.toLowerCase() === q)
+    ?? t.track.changes.find((c) => c.text.toLowerCase() === q);
+  if (c) setCursor(c.time); else status(`"${q}" not found in ${t.row.path}`);
+});
+function removeSelected() {
+  st.tracks = st.tracks.filter((_, i) => !st.selectedRows.has(i));
+  st.selectedRows.clear();
+  renderWaveRows();
+}
+$("btn-remove").onclick = removeSelected;
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === "Delete") removeSelected();
+  if (e.key === "ArrowRight") $("edge-next").click();
+  if (e.key === "ArrowLeft") $("edge-prev").click();
+});
+
+// ---------- drag and drop between RTL and waveform ----------
+// Pointer-based (not HTML5 DnD): WebKitGTK starts a text selection instead of a drag on some
+// elements, so drags are tracked by hand and dropped on the zone under the pointer.
+// A payload is {kind: "signal" | "wave", signal, label}; zones accept one kind.
+const zones = []; // {el, kind, onDrop}
+function dropZone(el, kind, onDrop) { zones.push({ el, kind, onDrop }); }
+let drag = null; // {payload, x, y, ghost, started}
+
+function startDrag(e, payload) {
+  if (e.button !== 0) return;
+  drag = { payload, x: e.clientX, y: e.clientY, ghost: null, started: false };
+}
+function zoneAt(x, y) {
+  const el = document.elementFromPoint(x, y);
+  return zones.find((z) => z.kind === drag.payload.kind && z.el.contains(el));
+}
+document.addEventListener("mousemove", (e) => {
+  if (!drag) return;
+  if (!drag.started) {
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5) return;
+    drag.started = true;
+    drag.ghost = Object.assign(document.createElement("div"), { className: "drag-ghost", textContent: drag.payload.label });
+    document.body.appendChild(drag.ghost);
+    window.getSelection()?.removeAllRanges();
+  }
+  e.preventDefault();
+  drag.ghost.style.left = `${e.clientX + 12}px`;
+  drag.ghost.style.top = `${e.clientY + 8}px`;
+  const z = zoneAt(e.clientX, e.clientY);
+  for (const zz of zones) zz.el.classList.toggle("drop-hover", zz === z);
+});
+document.addEventListener("mouseup", (e) => {
+  if (!drag) return;
+  const d = drag;
+  drag = null;
+  if (!d.started) return;
+  d.ghost.remove();
+  for (const z of zones) z.el.classList.remove("drop-hover");
+  drag = d; const z = zoneAt(e.clientX, e.clientY); drag = null;
+  if (z) z.onDrop(d.payload);
+  suppressClick = true;
+  setTimeout(() => (suppressClick = false), 0);
+});
+let suppressClick = false;
+document.addEventListener("click", (e) => { if (suppressClick) { e.stopPropagation(); e.preventDefault(); } }, true);
+
+dropZone($("wave-pane"), "signal", (p) => addSignal(p.signal));
+for (const el of document.querySelectorAll(".drop-rtl")) dropZone(el, "wave", (p) => jumpToSignal(p.signal));
+
+// ---------- toolbar ----------
+for (const k of ["cursor", "selection", "scope"]) {
+  $(`sync-${k}`).onchange = (e) => {
+    st.sync[k] = e.target.checked;
+    if (k === "cursor" && e.target.checked) refreshAnnotations();
+  };
+}
+$("radix").onchange = async (e) => { st.radix = e.target.value; await refetchTracks(); refreshAnnotations(); };
+$("btn-open").onclick = () => {
+  const f = $("open-dialog").querySelector("form");
+  f.cwd.value ||= st.lastReq?.cwd ?? "";
+  $("open-dialog").showModal();
+};
+$("open-dialog").addEventListener("close", async () => {
+  if ($("open-dialog").returnValue !== "ok") return;
+  const f = $("open-dialog").querySelector("form");
+  const v = (n) => f[n].value.trim() || null;
+  st.lastReq = { cwd: v("cwd") ?? ".", filelist: v("filelist"), top: v("top"), wave: v("wave") };
+  st.tracks = []; st.selectedRows.clear();
+  await openDesign(st.lastReq);
+});
+$("btn-reindex").onclick = async () => { status("Re-indexing…"); st.info = await call("reindex"); afterOpen(st.lastReq); };
+$("btn-reload").onclick = async () => {
+  st.info = await call("reload_wave");
+  await refetchTracks();
+  await refreshAnnotations();
+  status("Waveform reloaded");
+};
+$("btn-editor").onclick = () => {
+  if (!st.source?.file) return;
+  const hl = $("source").querySelector(".ln.hl");
+  call("open_external", { file: st.source.file, line: Number(hl?.dataset.line ?? st.source.line ?? 1) });
+};
+$("diag-link").onclick = async (e) => {
+  e.preventDefault();
+  const list = await call("diagnostics");
+  $("diag-list").innerHTML = list.map((d) => `<div class="diag-${d.severity}">${esc(d.severity)}: ${d.loc ? esc(`${d.loc.file}:${d.loc.line}: `) : ""}${esc(d.message)}</div>`).join("");
+  $("diag-dialog").showModal();
+};
+window.addEventListener("resize", () => drawWaves());
+
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
+
+// ---------- start ----------
+(async () => {
+  const req = await invoke("startup_args");
+  if (req) { st.lastReq = req; await openDesign(req); }
+  else status("Open a design: Open…  (or start with: vl -f run.f -top tb_top -wave sim.fst)");
+})();
