@@ -29,6 +29,9 @@ pub struct Change {
 impl Waveform {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let inner = simple::read(path.as_ref())?;
+        let is_fst = std::fs::File::open(path.as_ref())
+            .map(|f| fst_reader::is_fst_file(&mut BufReader::new(f)))
+            .unwrap_or(false);
         let h = inner.hierarchy();
         let mut vars = HashMap::new();
         let mut order = Vec::new();
@@ -38,9 +41,6 @@ impl Waveform {
                 order.push(name);
             }
         }
-        let is_fst = std::fs::File::open(path.as_ref())
-            .map(|f| fst_reader::is_fst_file(&mut BufReader::new(f)))
-            .unwrap_or(false);
         Ok(Self { inner, vars, order, path: path.as_ref().to_path_buf(), is_fst, fst: None })
     }
 
@@ -69,8 +69,7 @@ impl Waveform {
     }
 
     fn load(&mut self, path: &str) -> Option<wellen::SignalRef> {
-        let v = *self.vars.get(path)?;
-        let sr = self.inner.hierarchy()[v].signal_ref();
+        let sr = self.signal_ref(path)?;
         // wellen re-reads the file even for an empty request: only ask for what is missing.
         if self.inner.get_signal(sr).is_none() {
             self.inner.load_signals(&[sr]);
@@ -83,7 +82,7 @@ impl Waveform {
         let h = self.inner.hierarchy();
         let mut missing: Vec<_> = paths
             .iter()
-            .filter_map(|p| self.vars.get(*p).map(|v| h[*v].signal_ref()))
+            .filter_map(|p| self.vars.get(*p).copied().or_else(|| self.slice(p).map(|s| s.0)).map(|v| h[v].signal_ref()))
             .filter(|sr| self.inner.get_signal(*sr).is_none())
             .collect();
         missing.sort();
@@ -94,13 +93,70 @@ impl Waveform {
     }
 
     fn signal_ref(&self, path: &str) -> Option<SignalRef> {
-        Some(self.inner.hierarchy()[*self.vars.get(path)?].signal_ref())
+        let v = match self.vars.get(path) {
+            Some(v) => *v,
+            None => self.slice(path)?.0,
+        };
+        Some(self.inner.hierarchy()[v].signal_ref())
+    }
+
+    /// `x[i]` when the file has no variable of that name but a vector `x` whose bit `i` it is: a
+    /// VCD writes the 1-bit elements of an unpacked array as `x[0]`, `x[1]`..., which read like
+    /// bits, and they are merged into one vector. Returns the vector and the bit's position in
+    /// its bit string (MSB first).
+    fn slice(&self, path: &str) -> Option<(VarRef, usize)> {
+        if self.vars.contains_key(path) {
+            return None;
+        }
+        let (base, index) = path.strip_suffix(']')?.rsplit_once('[')?;
+        let i: i64 = index.parse().ok()?;
+        let v = *self.vars.get(base)?;
+        let h = self.inner.hierarchy();
+        let len = h[v].length(h)? as i64;
+        let (msb, lsb) = h[v].index().map(|x| (x.msb(), x.lsb())).unwrap_or((len - 1, 0));
+        let off = if msb >= lsb { i - lsb } else { lsb - i };
+        if off < 0 || off >= len || (msb - lsb).abs() + 1 != len {
+            return None;
+        }
+        Some((v, (len - 1 - off) as usize))
+    }
+
+    /// Settled values of a slice at each time its bit changes, from the loaded vector.
+    fn slice_history(&mut self, path: &str) -> Option<Vec<(u64, String)>> {
+        let (_, pos) = self.slice(path)?;
+        let base = path[..path.rfind('[')?].to_string();
+        let sr = self.load(&base)?;
+        let tt = self.inner.time_table();
+        let sig = self.inner.get_signal(sr)?;
+        let mut out: Vec<(u64, String)> = Vec::new();
+        for (idx, v) in sig.iter_changes() {
+            let time = tt[idx as usize];
+            let b = bits(v);
+            let bit = b.get(pos..pos + 1).unwrap_or("x").to_string();
+            // Delta cycles: the last value at a time step is the settled one.
+            if out.last().is_some_and(|(t, _)| *t == time) {
+                out.pop();
+            }
+            if out.last().is_some_and(|(_, prev)| *prev == bit) {
+                continue;
+            }
+            out.push((time, bit));
+        }
+        Some(out)
     }
 
     /// Values of many variables at `time`. Signals already loaded answer from memory; for the
     /// others, an FST file is read only around `time` (its section holds the values at its start),
     /// which costs a fraction of loading their histories. Other formats load the signals.
     pub fn values_at(&mut self, paths: &[&str], time: u64) -> Vec<Option<String>> {
+        if paths.iter().any(|p| self.slice(p).is_some()) {
+            let plain: Vec<&str> = paths.iter().copied().filter(|p| self.slice(p).is_none()).collect();
+            let mut values = self.values_at(&plain, time).into_iter();
+            return paths
+                .iter()
+                .map(|p| if self.slice(p).is_some() { self.value_at(p, time) } else { values.next().flatten() })
+                .collect();
+        }
         let refs: Vec<Option<SignalRef>> = paths.iter().map(|p| self.signal_ref(p)).collect();
         let mut wanted: Vec<SignalRef> =
             refs.iter().flatten().copied().filter(|sr| self.inner.get_signal(*sr).is_none()).collect();
@@ -161,6 +217,13 @@ impl Waveform {
     /// than `min_dt` apart are collapsed into one `dense` entry followed by the value the run settles
     /// to, so a window holds at most about `2 * (t1 - t0) / min_dt` entries whatever the activity.
     pub fn window(&mut self, path: &str, t0: u64, t1: u64, min_dt: u64) -> Option<Vec<Change>> {
+        if self.slice(path).is_some() {
+            let mut d = Decimator::new(t0, min_dt);
+            for (t, b) in self.slice_history(path)?.iter().take_while(|(t, _)| *t <= t1) {
+                d.change(*t, b.as_bytes());
+            }
+            return Some(d.finish());
+        }
         let sr = self.signal_ref(path)?;
         // Not loaded: an FST file is scanned over the window without keeping the history.
         if self.inner.get_signal(sr).is_none() {
@@ -231,6 +294,11 @@ impl Waveform {
 
     /// Value at `time` (the last change at or before it).
     pub fn value_at(&mut self, path: &str, time: u64) -> Option<String> {
+        if self.slice(path).is_some() {
+            let h = self.slice_history(path)?;
+            let k = h.partition_point(|(t, _)| *t <= time);
+            return (k > 0).then(|| h[k - 1].1.clone());
+        }
         let sr = self.load(path)?;
         let tt = self.inner.time_table();
         let idx = match tt.binary_search(&time) {
@@ -247,6 +315,14 @@ impl Waveform {
     /// Time of the nearest change strictly after (or before) `t`. A signal that is not loaded is
     /// searched in the FST sections near `t` only.
     pub fn next_change(&mut self, path: &str, t: u64, forward: bool) -> Option<u64> {
+        if self.slice(path).is_some() {
+            let h = self.slice_history(path)?;
+            return if forward {
+                h.iter().map(|c| c.0).find(|&x| x > t)
+            } else {
+                h.iter().map(|c| c.0).filter(|&x| x < t).last()
+            };
+        }
         let sr = self.signal_ref(path)?;
         if self.inner.get_signal(sr).is_none() {
             if let Some(found) = self.fst_next_change(sr, t, forward) {
@@ -268,6 +344,11 @@ impl Waveform {
 
     /// First change after `t` whose value satisfies `pred` (wrapping around to the start).
     pub fn find(&mut self, path: &str, t: u64, pred: impl Fn(&str) -> bool) -> Option<u64> {
+        if self.slice(path).is_some() {
+            let h = self.slice_history(path)?;
+            let hits = || h.iter().filter(|(_, b)| pred(b)).map(|c| c.0);
+            return hits().find(|&x| x > t).or_else(|| hits().next());
+        }
         let sr = self.signal_ref(path)?;
         if self.inner.get_signal(sr).is_none() {
             if let Some(found) = self.fst_find(sr, t, &pred) {
@@ -301,6 +382,9 @@ impl Waveform {
 
     /// A signal of the file that is not loaded: searches read it from the file.
     pub(crate) fn unloaded(&self, path: &str) -> Option<SignalRef> {
+        if self.slice(path).is_some() {
+            return None;
+        }
         self.signal_ref(path).filter(|sr| self.inner.get_signal(*sr).is_none())
     }
 
@@ -334,6 +418,19 @@ impl Waveform {
 
     /// All changes in `[t0, t1]`, plus the value in effect at `t0`.
     pub fn changes(&mut self, path: &str, t0: u64, t1: u64) -> Option<Vec<Change>> {
+        if self.slice(path).is_some() {
+            let mut out: Vec<Change> = Vec::new();
+            for (time, b) in self.slice_history(path)? {
+                if time > t1 {
+                    break;
+                }
+                if time <= t0 {
+                    out.clear();
+                }
+                out.push(Change { time: time.max(t0), bits: b, dense: false });
+            }
+            return Some(out);
+        }
         let sr = self.load(path)?;
         let tt = self.inner.time_table().to_vec();
         let sig = self.inner.get_signal(sr)?;

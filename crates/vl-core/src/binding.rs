@@ -40,6 +40,7 @@ impl Binding {
         let mut b = Binding { auto_rules, ..Default::default() };
         // Direct matches claim a Signal before alias matches (interface port views) do.
         let mut direct: HashMap<SignalId, bool> = HashMap::new();
+        let mut arrays = Vec::new();
         for w in wave_paths {
             let design_path = user
                 .iter()
@@ -48,12 +49,31 @@ impl Binding {
                 .unwrap_or_else(|| w.to_string());
             let design_path = normalize(&design_path);
             let Some(sig) = db.signal_by_path(&design_path) else { continue };
+            // An unpacked array holds no single value: a variable of its name is a vector of its
+            // 1-bit elements (a VCD's `x[0]`, `x[1]`... merged by the reader).
+            if is_unpacked_array(db, sig) {
+                arrays.push((sig.id, w));
+                continue;
+            }
             let is_direct = sig.path == design_path;
             b.wave_to_design.insert(w.to_string(), sig.id);
             let had_direct = direct.get(&sig.id).copied();
             if had_direct.is_none() || (is_direct && had_direct == Some(false)) {
                 b.design_to_wave.insert(sig.id, w.to_string());
                 direct.insert(sig.id, is_direct);
+            }
+        }
+        // Elements no variable of their own was found for are bits of their array's variable.
+        for (array, w) in arrays {
+            let array = db.signal(array).unwrap();
+            for &e in &array.elements {
+                let el = db.signal(e).unwrap();
+                if b.design_to_wave.contains_key(&e) || el.width != 1 {
+                    continue;
+                }
+                let wp = format!("{w}{}", &el.path[array.path.len()..]);
+                b.wave_to_design.insert(wp.clone(), e);
+                b.design_to_wave.insert(e, wp);
             }
         }
         b
@@ -72,6 +92,11 @@ impl Binding {
     pub fn auto_rules(&self) -> &[ScopeBindingRule] {
         &self.auto_rules
     }
+}
+
+/// Whether a Signal is an unpacked array (its elements are `x[i]`; a struct's are `x.f`).
+fn is_unpacked_array(db: &DesignDb, sig: &crate::design::Signal) -> bool {
+    sig.elements.first().and_then(|e| db.signal(*e)).is_some_and(|e| e.path[sig.path.len()..].starts_with('['))
 }
 
 /// Finds, for each Top, the wave scope that holds it when the simulator added extra root
