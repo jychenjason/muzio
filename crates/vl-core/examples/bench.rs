@@ -36,6 +36,18 @@ fn main() {
             println!("find value {p:<51} {:>9.1?}  {r:?}", t.elapsed());
         }
     }
+    for p in &a[3..] {
+        let id = s.db.signal_by_path(p).unwrap().id;
+        let view = View { t0: 0, t1: s.end_time(), px: 1600 };
+        let t = Instant::now();
+        let fetch = s.fetch_track(id, Radix::Hex, view, false).unwrap();
+        let setup = t.elapsed();
+        if let vl_core::session::Fetch::Job(job) = fetch {
+            let t = Instant::now();
+            let d = job.run(&vl_core::search::Control::default()).unwrap();
+            println!("track job {p:<52} setup {setup:>7.1?} (Session held), run {:>7.1?} (free)  {} entries", t.elapsed(), d.track.changes.len());
+        }
+    }
     let core = s.db.scope_by_path("tb_ibex.u_sys.u_top.u_ibex_top.u_ibex_core").unwrap().id;
     let end = s.end_time();
     let t = Instant::now();

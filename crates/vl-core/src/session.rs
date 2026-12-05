@@ -1,7 +1,8 @@
 //! What the UI works with: one Design Database, at most one Waveform File, and their Binding.
 use crate::binding::{Binding, ScopeBindingRule};
 use crate::design::{DesignDb, Loc, ScopeId, SignalId};
-use crate::search::{Query, Search, SearchJob};
+use crate::search::{Cancelled, Control, Query, Search, SearchJob};
+use crate::wave::Change;
 use crate::value::{self, Radix};
 use crate::wave::Waveform;
 use crate::{Error, Result};
@@ -65,7 +66,7 @@ pub struct Annotation {
     pub text: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct TrackChange {
     pub time: u64,
     pub bits: String,
@@ -73,6 +74,85 @@ pub struct TrackChange {
     /// More changes follow before the next entry than one pixel can show.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dense: bool,
+}
+
+fn track_from(db: &DesignDb, g: &crate::design::Signal, wave_path: Option<String>, changes: &[Change], radix: Radix) -> Track {
+    let changes = changes
+        .iter()
+        .map(|c| TrackChange {
+            time: c.time,
+            bits: c.bits.clone(),
+            text: value::format(&c.bits, radix, db, g.type_id),
+            dense: c.dense,
+        })
+        .collect();
+    Track { signal: g.id, path: g.path.clone(), wave_path, width: g.width, changes }
+}
+
+fn fields_from(db: &DesignDb, tid: crate::design::TypeId, changes: &[Change], radix: Radix) -> Vec<(String, Vec<TrackChange>)> {
+    let mut fields: Vec<(String, Vec<TrackChange>)> = Vec::new();
+    for c in changes {
+        for (i, (name, bits, ft)) in value::struct_fields(&c.bits, db, tid).into_iter().enumerate() {
+            if fields.len() <= i {
+                fields.push((name.to_string(), vec![]));
+            }
+            let text = value::format(&bits, radix, db, ft);
+            let list = &mut fields[i].1;
+            if c.dense || list.last().map_or(true, |l| l.bits != bits) {
+                list.push(TrackChange { time: c.time, bits, text, dense: c.dense });
+            }
+        }
+    }
+    fields
+}
+
+/// A Track and, when asked for, its struct field tracks.
+#[derive(Debug, Clone, Serialize)]
+pub struct TrackData {
+    pub track: Track,
+    pub fields: Option<Vec<(String, Vec<TrackChange>)>>,
+}
+
+/// The outcome of [`Session::fetch_track`]: answered at once, or a job to run.
+pub enum Fetch {
+    Done(TrackData),
+    Job(TrackJob),
+}
+
+/// Reads a track window from the FST file through a reader of its own, without the Session.
+pub struct TrackJob {
+    path: std::path::PathBuf,
+    sig: crate::search::Sig,
+    signal: SignalId,
+    wave_path: String,
+    view: View,
+    radix: Radix,
+    fields: bool,
+    db: std::sync::Arc<DesignDb>,
+}
+
+impl TrackJob {
+    pub fn run(&self, ctl: &Control) -> std::result::Result<TrackData, Cancelled> {
+        let g = self.db.signal(self.signal).ok_or(Cancelled)?;
+        let changes = match crate::search::open_reader(&self.path) {
+            Some(mut r) => {
+                let mut hook = ctl.hook();
+                match crate::search::window(&mut r, self.sig, self.view.t0, self.view.t1, self.view.min_dt(), &mut hook) {
+                    Ok(c) => c,
+                    Err(crate::search::Stop::Aborted) => return Err(Cancelled),
+                    Err(crate::search::Stop::Unreadable) => vec![],
+                }
+            }
+            None => vec![],
+        };
+        let track = track_from(&self.db, g, Some(self.wave_path.clone()), &changes, self.radix);
+        let fields = match (self.fields, g.type_id) {
+            (true, Some(tid)) => Some(fields_from(&self.db, tid, &changes, self.radix)),
+            _ => None,
+        };
+        ctl.finished();
+        Ok(TrackData { track, fields })
+    }
 }
 
 /// The part of the waveform the UI draws: a time window at a pixel resolution.
@@ -89,7 +169,7 @@ impl View {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Track {
     pub signal: SignalId,
     pub path: String,
@@ -232,12 +312,33 @@ impl Session {
         let wave_path = self.binding.wave_path(signal).map(str::to_string);
         let mut changes = Vec::new();
         if let (Some(wp), Some(wave)) = (&wave_path, self.wave.as_mut()) {
-            for c in wave.window(wp, view.t0, view.t1, view.min_dt()).unwrap_or_default() {
-                let text = value::format(&c.bits, radix, &self.db, g.type_id);
-                changes.push(TrackChange { time: c.time, bits: c.bits, text, dense: c.dense });
+            changes = wave.window(wp, view.t0, view.t1, view.min_dt()).unwrap_or_default();
+        }
+        Ok(track_from(&self.db, g, wave_path, &changes, radix))
+    }
+
+    /// [`Self::track`] and, with `fields`, [`Self::struct_tracks`]. A signal in memory is answered
+    /// at once; one that is not is read from the FST file by a job that can run on another
+    /// thread, without the Session.
+    pub fn fetch_track(&mut self, signal: SignalId, radix: Radix, view: View, fields: bool) -> Result<Fetch> {
+        let g = self.db.signal(signal).ok_or_else(|| Error::Other(format!("no signal {signal}")))?;
+        if let (Some(wp), Some(wave)) = (self.binding.wave_path(signal), self.wave.as_ref()) {
+            if let Some(sig) = wave.unloaded(wp).and_then(|sr| wave.search_sig(sr)) {
+                return Ok(Fetch::Job(TrackJob {
+                    path: wave.path().to_path_buf(),
+                    sig,
+                    signal,
+                    wave_path: wp.to_string(),
+                    view,
+                    radix,
+                    fields: fields && g.type_id.is_some(),
+                    db: self.db.clone(),
+                }));
             }
         }
-        Ok(Track { signal, path: g.path.clone(), wave_path, width: g.width, changes })
+        let track = self.track(signal, radix, view)?;
+        let fields = if fields { Some(self.struct_tracks(signal, radix, view)?) } else { None };
+        Ok(Fetch::Done(TrackData { track, fields }))
     }
 
     /// Values of `signals` at `time` (`None` for Unbound ones).
@@ -258,22 +359,12 @@ impl Session {
 
     /// Struct fields of a struct-typed Signal at each change, as separate tracks keyed by field name.
     pub fn struct_tracks(&mut self, signal: SignalId, radix: Radix, view: View) -> Result<Vec<(String, Vec<TrackChange>)>> {
-        let parent = self.track(signal, Radix::Bin, view)?;
         let Some(tid) = self.db.signal(signal).and_then(|g| g.type_id) else { return Ok(vec![]) };
-        let mut fields: Vec<(String, Vec<TrackChange>)> = Vec::new();
-        for c in &parent.changes {
-            for (i, (name, bits, ft)) in value::struct_fields(&c.bits, &self.db, tid).into_iter().enumerate() {
-                if fields.len() <= i {
-                    fields.push((name.to_string(), vec![]));
-                }
-                let text = value::format(&bits, radix, &self.db, ft);
-                let list = &mut fields[i].1;
-                if c.dense || list.last().map_or(true, |l| l.bits != bits) {
-                    list.push(TrackChange { time: c.time, bits, text, dense: c.dense });
-                }
-            }
+        let mut changes = Vec::new();
+        if let (Some(wp), Some(wave)) = (self.binding.wave_path(signal), self.wave.as_mut()) {
+            changes = wave.window(wp, view.t0, view.t1, view.min_dt()).unwrap_or_default();
         }
-        Ok(fields)
+        Ok(fields_from(&self.db, tid, &changes, radix))
     }
 
     pub fn next_change(&mut self, signal: SignalId, t: u64, forward: bool) -> Option<u64> {

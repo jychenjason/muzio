@@ -1,6 +1,6 @@
-//! Edge and value search over the sections of an FST file, without loading the signal's history.
-//! A search over a large file can run on a thread of its own ([`SearchJob`]), without the
-//! Session, and be cancelled through its [`Control`].
+//! Reads of an FST file that need neither the Session nor the signal's loaded history: edge and
+//! value search, and the window of a track. Over a large file they can run on a thread of their
+//! own ([`SearchJob`], [`crate::session::TrackJob`]) and be cancelled through a [`Control`].
 use crate::design::{DesignDb, TypeId};
 use crate::value::{self, Radix};
 use std::cell::RefCell;
@@ -89,6 +89,35 @@ fn scan(
 
 fn share(done: u64, total: u64) -> f64 {
     if total == 0 { 1.0 } else { (done as f64 / total as f64).clamp(0.0, 1.0) }
+}
+
+/// The entries of a track window (see [`crate::Waveform::window`]) read from the file.
+pub(crate) fn window(r: &mut Reader, sig: Sig, t0: u64, t1: u64, min_dt: u64, hook: Hook) -> Result<Vec<crate::wave::Change>, Stop> {
+    if t0 > sig.end {
+        return Ok(vec![]);
+    }
+    let t1 = t1.min(sig.end);
+    let mut d = crate::wave::Decimator::new(t0, min_dt);
+    let (mut n, mut aborted) = (0u32, false);
+    let filter = fst_reader::FstFilter::new(t0, t1, vec![fst_reader::FstSignalHandle::from_index(sig.idx)]);
+    let res = r.read_signals(&filter, |t, _, v| {
+        n = n.wrapping_add(1);
+        if n % 4096 == 1 && hook(share(t.saturating_sub(t0), t1 - t0)) {
+            aborted = true;
+            return Err(());
+        }
+        if let fst_reader::FstSignalValue::String(b) = v {
+            if t <= t1 {
+                d.change(t, b);
+            }
+        }
+        Ok(())
+    });
+    match res {
+        _ if aborted => Err(Stop::Aborted),
+        Err(_) => Err(Stop::Unreadable),
+        Ok(()) => Ok(d.finish()),
+    }
 }
 
 /// Time of the nearest change strictly after (or before) `t`.
@@ -198,9 +227,21 @@ impl Control {
         self.cancel.load(Ordering::Relaxed)
     }
 
-    /// Share of the search done, 0 to 1.
+    /// Share of the work done, 0 to 1.
     pub fn progress(&self) -> f64 {
         f64::from_bits(self.done.load(Ordering::Relaxed))
+    }
+
+    /// The hook a job passes to the reads: records progress, says whether to stop.
+    pub(crate) fn hook(&self) -> impl FnMut(f64) -> bool + '_ {
+        |done: f64| {
+            self.done.store(done.to_bits(), Ordering::Relaxed);
+            self.is_cancelled()
+        }
+    }
+
+    pub(crate) fn finished(&self) {
+        self.done.store(1f64.to_bits(), Ordering::Relaxed);
     }
 }
 
@@ -228,10 +269,7 @@ impl SearchJob {
     /// Runs the search; `Ok(None)` when nothing is found (or the file cannot be read).
     pub fn run(&self, ctl: &Control) -> Result<Option<u64>, Cancelled> {
         let Some(mut r) = open_reader(&self.path) else { return Ok(None) };
-        let mut hook = |done: f64| {
-            ctl.done.store(done.to_bits(), Ordering::Relaxed);
-            ctl.is_cancelled()
-        };
+        let mut hook = ctl.hook();
         if ctl.is_cancelled() {
             return Err(Cancelled);
         }
@@ -244,7 +282,7 @@ impl SearchJob {
         };
         match res {
             Ok(found) => {
-                ctl.done.store(1f64.to_bits(), Ordering::Relaxed);
+                ctl.finished();
                 Ok(found)
             }
             Err(Stop::Aborted) => Err(Cancelled),

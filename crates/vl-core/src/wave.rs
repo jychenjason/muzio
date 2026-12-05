@@ -181,27 +181,15 @@ impl Waveform {
     /// [`Self::window`] for a signal that is not loaded, from one scan of the FST sections that
     /// cover the window.
     fn fst_window(&mut self, sr: SignalRef, t0: u64, t1: u64, min_dt: u64) -> Option<Vec<Change>> {
-        let end = self.end_time();
-        if t0 > end {
-            return Some(vec![]);
-        }
-        let t1 = t1.min(end);
-        let reader = self.open_fst()?;
-        let mut d = Decimator { t0, min_dt: min_dt.max(1), ..Default::default() };
-        let filter = fst_reader::FstFilter::new(t0, t1, vec![fst_reader::FstSignalHandle::from_index(sr.index())]);
-        let res = reader.read_signals(&filter, |t, _, v| {
-            if let fst_reader::FstSignalValue::String(b) = v {
-                if t <= t1 {
-                    d.change(t, b);
-                }
+        let sig = self.search_sig(sr)?;
+        let res = crate::search::window(self.open_fst()?, sig, t0, t1, min_dt, &mut |_| false);
+        match res {
+            Ok(w) => Some(w),
+            Err(_) => {
+                self.fst = None;
+                None
             }
-            Ok::<(), ()>(())
-        });
-        if res.is_err() {
-            self.fst = None;
-            return None;
         }
-        Some(d.finish())
     }
 
     fn window_loaded(&mut self, path: &str, t0: u64, t1: u64, min_dt: u64) -> Option<Vec<Change>> {
@@ -377,7 +365,7 @@ fn bits(v: SignalValueRef<'_>) -> String {
 /// `t0`, then each change, where changes closer than `min_dt` form one dense run followed by the
 /// value it settles to.
 #[derive(Default)]
-struct Decimator {
+pub(crate) struct Decimator {
     t0: u64,
     min_dt: u64,
     out: Vec<Change>,
@@ -388,7 +376,11 @@ struct Decimator {
 }
 
 impl Decimator {
-    fn change(&mut self, t: u64, b: &[u8]) {
+    pub(crate) fn new(t0: u64, min_dt: u64) -> Self {
+        Decimator { t0, min_dt: min_dt.max(1), ..Default::default() }
+    }
+
+    pub(crate) fn change(&mut self, t: u64, b: &[u8]) {
         if t <= self.t0 {
             let v = self.before.get_or_insert((t, Vec::new()));
             v.0 = t;
@@ -430,7 +422,7 @@ impl Decimator {
         }
     }
 
-    fn finish(mut self) -> Vec<Change> {
+    pub(crate) fn finish(mut self) -> Vec<Change> {
         self.flush_before();
         self.flush_run();
         self.out

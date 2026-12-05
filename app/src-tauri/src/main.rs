@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use vl_core::search::{Control, Query, Search};
-use vl_core::session::{Annotation, Children, ScopeSource, SignalTarget, Track, TrackChange, View};
+use vl_core::session::{Annotation, Children, Fetch, ScopeSource, SignalTarget, TrackData, View};
 use vl_core::value::Radix;
 use vl_core::{ScopeBindingRule, Session};
 
@@ -15,6 +15,8 @@ struct App {
     session: Mutex<Option<Loaded>>,
     /// The search running on its own thread, if any: its id and control.
     search: Mutex<Option<(u64, Arc<Control>)>>,
+    /// Track reads running on their own threads, by waveform row.
+    tracks: Mutex<std::collections::HashMap<String, (u64, Arc<Control>)>>,
     next_search: AtomicU64,
 }
 
@@ -23,6 +25,20 @@ impl App {
     /// reading a file that is no longer shown.
     fn cancel_search(&self) {
         if let Some((_, ctl)) = self.search.lock().unwrap().take() {
+            ctl.cancel();
+        }
+    }
+
+    fn cancel_track(&self, key: &str) {
+        if let Some((_, ctl)) = self.tracks.lock().unwrap().remove(key) {
+            ctl.cancel();
+        }
+    }
+
+    /// Everything running in the background: before a reload or re-open replaces the file.
+    fn cancel_all(&self) {
+        self.cancel_search();
+        for (_, (_, ctl)) in self.tracks.lock().unwrap().drain() {
             ctl.cancel();
         }
     }
@@ -216,7 +232,7 @@ fn startup_args() -> Option<OpenRequest> {
 
 #[tauri::command]
 fn open_design(app: State<App>, req: OpenRequest) -> CmdResult<OpenInfo> {
-    app.cancel_search();
+    app.cancel_all();
     let loaded = load(req, false)?;
     let info = open_info(&loaded);
     *app.session.lock().unwrap() = Some(loaded);
@@ -225,7 +241,7 @@ fn open_design(app: State<App>, req: OpenRequest) -> CmdResult<OpenInfo> {
 
 #[tauri::command]
 fn reindex(app: State<App>) -> CmdResult<OpenInfo> {
-    app.cancel_search();
+    app.cancel_all();
     let req = with(&app, |l| Ok(l.req.clone()))?;
     let loaded = load(req, true)?;
     let info = open_info(&loaded);
@@ -236,7 +252,7 @@ fn reindex(app: State<App>) -> CmdResult<OpenInfo> {
 /// Reloads the Waveform File after a rerun of the simulation, keeping the Design Database.
 #[tauri::command]
 fn reload_wave(app: State<App>) -> CmdResult<OpenInfo> {
-    app.cancel_search();
+    app.cancel_all();
     with(&app, |l| {
         let wave = l.req.wave.as_ref().map(|w| Path::new(&l.req.cwd).join(w));
         l.session = Session::open(&l.db_path, wave.as_deref(), l.session.rules.clone()).map_err(err)?;
@@ -339,14 +355,65 @@ fn annotations(app: State<App>, scope: i64, time: u64, radix: Radix) -> CmdResul
     with(&app, |l| Ok(l.session.annotations(scope, time, radix)))
 }
 
+#[derive(Serialize)]
+struct TrackStarted {
+    id: u64,
+    /// Answered at once: `data` holds the Track.
+    data: Option<TrackData>,
+}
+
+#[derive(Clone, Serialize)]
+struct TrackDone {
+    id: u64,
+    key: String,
+    data: Option<TrackData>,
+    cancelled: bool,
+}
+
+/// Fetches a waveform row's Track (and struct fields) for `view`. One that needs to read the
+/// Waveform File runs on its own thread, without holding the Session, and ends with a
+/// `track-done` event. `key` names the row: a newer fetch for it cancels the older one.
 #[tauri::command]
-fn track(app: State<App>, signal: i64, radix: Radix, view: View) -> CmdResult<Track> {
-    with(&app, |l| l.session.track(signal, radix, view).map_err(err))
+fn fetch_track(
+    app: State<App>,
+    handle: AppHandle,
+    key: String,
+    signal: i64,
+    radix: Radix,
+    view: View,
+    fields: bool,
+) -> CmdResult<TrackStarted> {
+    app.cancel_track(&key);
+    let id = app.next_search.fetch_add(1, Ordering::Relaxed) + 1;
+    let job = match with(&app, |l| l.session.fetch_track(signal, radix, view, fields).map_err(err))? {
+        Fetch::Done(data) => return Ok(TrackStarted { id, data: Some(data) }),
+        Fetch::Job(job) => job,
+    };
+    let ctl = Arc::new(Control::default());
+    app.tracks.lock().unwrap().insert(key.clone(), (id, ctl.clone()));
+    std::thread::spawn(move || {
+        let res = job.run(&ctl);
+        let state = handle.state::<App>();
+        let mut tracks = state.tracks.lock().unwrap();
+        if tracks.get(&key).is_some_and(|(cur, _)| *cur == id) {
+            tracks.remove(&key);
+        }
+        drop(tracks);
+        let cancelled = res.is_err();
+        let _ = handle.emit("track-done", TrackDone { id, key, data: res.ok(), cancelled });
+    });
+    Ok(TrackStarted { id, data: None })
 }
 
 #[tauri::command]
-fn struct_tracks(app: State<App>, signal: i64, radix: Radix, view: View) -> CmdResult<Vec<(String, Vec<TrackChange>)>> {
-    with(&app, |l| l.session.struct_tracks(signal, radix, view).map_err(err))
+fn cancel_track(app: State<App>, key: String) {
+    app.cancel_track(&key);
+}
+
+/// Rows whose Track is being read, with the share done (0 to 1).
+#[tauri::command]
+fn track_progress(app: State<App>) -> Vec<(String, f64)> {
+    app.tracks.lock().unwrap().iter().map(|(k, (_, ctl))| (k.clone(), ctl.progress())).collect()
 }
 
 #[tauri::command]
@@ -478,8 +545,9 @@ fn main() {
             children,
             scope_source,
             annotations,
-            track,
-            struct_tracks,
+            fetch_track,
+            cancel_track,
+            track_progress,
             values_at,
             start_search,
             cancel_search,

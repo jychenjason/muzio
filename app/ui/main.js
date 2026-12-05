@@ -295,13 +295,64 @@ async function jumpToSignal(signalId) {
 }
 
 // ---------- waveform ----------
+// ---------- background jobs ----------
+// Reads of the Waveform File that may take long run on their own threads and end with an event
+// carrying the job id. A fast job can end before the call that started it returns its id: such
+// events wait here until the caller asks for them.
+const earlyDone = new Map();
+function onJobDone(event, handle) {
+  window.__TAURI__.event.listen(event, (e) => {
+    if (handle(e.payload)) return;
+    earlyDone.set(e.payload.id, e.payload);
+    if (earlyDone.size > 64) earlyDone.delete(earlyDone.keys().next().value);
+  });
+}
+function takeEarly(id) {
+  const d = earlyDone.get(id);
+  earlyDone.delete(id);
+  return d;
+}
+
+// ---------- waveform rows: Tracks read in the background ----------
+// A row keeps drawing what it has while a new window is read; a new row shows "loading".
+let nextTrackKey = 0;
+async function fetchTrack(t, view = viewReq()) {
+  const r = await call("fetch_track", { key: t.key, signal: t.row.id, radix: st.radix, view, fields: !!(t.expanded || t.fields) });
+  if (r.data) { applyTrack(t, r.data); return; }
+  t.loading = { id: r.id, progress: 0 };
+  const early = takeEarly(r.id);
+  if (early) trackDone(early);
+}
+function applyTrack(t, d) {
+  t.track = d.track;
+  if (d.fields) t.fields = d.fields;
+  t.loading = null;
+}
+function trackDone(d) {
+  const t = st.tracks.find((x) => x.key === d.key);
+  if (!t || !t.loading || t.loading.id !== d.id) return false;
+  if (d.cancelled) t.loading = null; else applyTrack(t, d.data);
+  renderWaveRows();
+  return true;
+}
+onJobDone("track-done", trackDone);
+setInterval(async () => {
+  if (!st.tracks.some((t) => t.loading)) return;
+  const list = await invoke("track_progress").catch(() => []);
+  const byKey = new Map(list);
+  for (const t of st.tracks) if (t.loading && byKey.has(t.key)) t.loading.progress = byKey.get(t.key);
+  drawWaves();
+}, 150);
+
 async function addSignal(id) {
   const row = await call("signal_row", { signal: id });
   if (!row) return;
   // An unpacked array adds its elements.
   if (row.elements.length && !row.bound) { for (const e of row.elements) await addSignal(e); return; }
-  const track = await call("track", { signal: id, radix: st.radix, view: viewReq() });
-  st.tracks.push({ row, track, expanded: false, fields: null, value: null });
+  const t = { key: `t${++nextTrackKey}`, row, track: { changes: [], wave_path: null }, expanded: false, fields: null, value: null, loading: null };
+  st.tracks.push(t);
+  renderWaveRows();
+  await fetchTrack(t);
   await refreshValues();
   renderWaveRows();
   status(row.bound ? `Added ${row.path}` : `${row.path} is Unbound: no data in the Waveform File`);
@@ -315,10 +366,7 @@ function viewReq() {
 
 async function refetchTracks() {
   const view = viewReq();
-  await Promise.all(st.tracks.map(async (t) => {
-    t.track = await call("track", { signal: t.row.id, radix: st.radix, view });
-    if (t.fields) t.fields = await call("struct_tracks", { signal: t.row.id, radix: st.radix, view });
-  }));
+  await Promise.all(st.tracks.map((t) => fetchTrack(t, view)));
   await refreshValues();
   renderWaveRows();
 }
@@ -387,8 +435,8 @@ function renderWaveRows() {
 
 async function toggleStruct(ti) {
   const t = st.tracks[ti];
-  if (!t.fields) t.fields = await call("struct_tracks", { signal: t.row.id, radix: st.radix, view: viewReq() });
   t.expanded = !t.expanded;
+  if (t.expanded && !t.fields) await fetchTrack(t);
   renderWaveRows();
 }
 
@@ -404,6 +452,19 @@ function canvasSetup(canvas, h) {
 }
 const xOf = (t, w) => ((t - st.view.t0) / (st.view.t1 - st.view.t0)) * w;
 const tOf = (x, w) => st.view.t0 + (x / w) * (st.view.t1 - st.view.t0);
+
+function drawLoading(ctx, rows, w, color) {
+  rows.forEach((r, i) => {
+    if (r.field || !r.t.loading) return;
+    const label = `loading ${Math.round((r.t.loading.progress || 0) * 100)}%`;
+    const tw = ctx.measureText(label).width;
+    const x = r.changes.length ? w - tw - 10 : 10;
+    ctx.fillStyle = color("--bg");
+    ctx.fillRect(x - 4, i * ROW_H + 3, tw + 8, ROW_H - 6);
+    ctx.fillStyle = color("--dim");
+    ctx.fillText(label, x, i * ROW_H + ROW_H / 2);
+  });
+}
 
 function drawWaves() {
   const rows = visibleRows();
@@ -452,6 +513,7 @@ function drawWaves() {
       }
     }
   });
+  drawLoading(ctx, rows, w, color);
   const h = canvas.height;
   for (const m of st.markers) { ctx.strokeStyle = color("--marker"); ctx.setLineDash([4, 3]); vline(ctx, xOf(m, w), h); }
   ctx.setLineDash([]);
@@ -544,6 +606,8 @@ async function startSearch(query, what) {
   if (r.done) { search = null; showSearching(); return finishSearch(r.time, what, t); }
   search = { id: r.id, track: t, cursor, what };
   showSearching();
+  const early = takeEarly(r.id);
+  if (early) searchDone(early);
 }
 async function finishSearch(time, what, t) {
   if (time != null) { await setCursor(time); revealCursor(); }
@@ -555,9 +619,12 @@ function showSearching() {
   $("search-label").textContent = search.what === "edge" ? `Searching ${search.track.row.path}…` : `Finding "${search.what}"…`;
   $("search-progress").value = 0;
 }
-window.__TAURI__.event.listen("search-done", async (e) => {
-  const d = e.payload;
-  if (!search || d.id !== search.id) return;
+onJobDone("search-done", (d) => {
+  if (!search || d.id !== search.id) return false;
+  searchDone(d);
+  return true;
+});
+async function searchDone(d) {
   const s = search;
   search = null;
   showSearching();
@@ -565,7 +632,7 @@ window.__TAURI__.event.listen("search-done", async (e) => {
   // The cursor was moved by hand meanwhile: report, do not jump.
   if (Math.round(st.cursor) !== s.cursor) { status(d.time != null ? `Found at ${fmtTime(d.time)} (cursor moved; not jumping)` : "Search finished: not found"); return; }
   await finishSearch(d.time, s.what, s.track);
-});
+}
 setInterval(async () => {
   if (!search) return;
   const p = await invoke("search_progress").catch(() => null);
@@ -585,6 +652,7 @@ $("value-search").addEventListener("keydown", (e) => {
   startSearch({ kind: "value", text: q, radix: st.radix }, q);
 });
 function removeSelected() {
+  for (const [i, t] of st.tracks.entries()) if (st.selectedRows.has(i) && t.loading) invoke("cancel_track", { key: t.key });
   st.tracks = st.tracks.filter((_, i) => !st.selectedRows.has(i));
   st.selectedRows.clear();
   renderWaveRows();
