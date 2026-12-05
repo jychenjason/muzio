@@ -229,6 +229,34 @@ fn wave_target(app: State<App>, wave_path: String) -> CmdResult<Option<SignalTar
     with(&app, |l| Ok(l.session.target_of_wave_path(&wave_path)))
 }
 
+#[derive(Serialize)]
+struct TraceView {
+    #[serde(flatten)]
+    hit: vl_core::trace::TraceHit,
+    /// The source line of the site, trimmed.
+    text: String,
+    scope_path: String,
+}
+
+#[tauri::command]
+fn trace(app: State<App>, signal: i64, role: vl_core::trace::Role) -> CmdResult<Vec<TraceView>> {
+    with(&app, |l| {
+        let db = &l.session.db;
+        let mut files: std::collections::HashMap<String, Vec<String>> = Default::default();
+        Ok(vl_core::trace::trace(db, signal, role)
+            .into_iter()
+            .map(|hit| {
+                let lines = files.entry(hit.loc.file.clone()).or_insert_with(|| {
+                    std::fs::read_to_string(&hit.loc.file).unwrap_or_default().lines().map(str::to_string).collect()
+                });
+                let text = lines.get(hit.loc.line as usize - 1).map(|t| t.trim().to_string()).unwrap_or_default();
+                let scope_path = l.session.signal_target(hit.signal).map(|t| t.scope_path).unwrap_or_default();
+                TraceView { hit, text, scope_path }
+            })
+            .collect())
+    })
+}
+
 #[tauri::command]
 fn diagnostics(app: State<App>) -> CmdResult<Vec<vl_core::design::Diagnostic>> {
     with(&app, |l| Ok(l.session.db.diagnostics().to_vec()))
@@ -264,6 +292,7 @@ fn main() {
             signal_target,
             wave_target,
             diagnostics,
+            trace,
             open_external
         ])
         .run(tauri::generate_context!())

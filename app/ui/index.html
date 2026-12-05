@@ -34,6 +34,10 @@
       <div class="pane-title"><span id="source-title">Source</span>
         <button id="btn-editor" title="Open in external editor ($VL_EDITOR)">Open in editor</button></div>
       <div id="source"></div>
+      <div id="trace-panel" hidden>
+        <div class="pane-title"><span id="trace-title"></span><button id="trace-close" title="Close">✕</button></div>
+        <div id="trace-list"></div>
+      </div>
     </section>
   </main>
   <section id="wave-pane">
@@ -57,6 +61,7 @@
   </section>
   <footer id="status"><span id="status-msg">Ready</span><a id="diag-link" href="#"></a></footer>
 
+  <div id="ctx-menu" hidden></div>
   <dialog id="open-dialog">
     <form method="dialog">
       <h3>Open design</h3>

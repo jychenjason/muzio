@@ -566,6 +566,103 @@ document.addEventListener("click", (e) => { if (suppressClick) { e.stopPropagati
 dropZone($("wave-pane"), "signal", (p) => addSignal(p.signal));
 for (const el of document.querySelectorAll(".drop-rtl")) dropZone(el, "wave", (p) => jumpToSignal(p.signal));
 
+// ---------- Trace Driver / Trace Load ----------
+async function runTrace(signalId, role) {
+  const row = await call("signal_row", { signal: signalId });
+  const hits = await call("trace", { signal: signalId, role });
+  const what = role === "driver" ? "Drivers" : "Loads";
+  $("trace-title").textContent = `${what} of ${row?.path ?? signalId}  (${hits.length})`;
+  const list = $("trace-list");
+  list.innerHTML = "";
+  if (!hits.length) list.innerHTML = `<div class="hit" style="color:var(--dim)">No ${what.toLowerCase()} found${role === "driver" ? " (driven only from outside the design, e.g. a class or virtual interface?)" : ""}.</div>`;
+  hits.forEach((h, i) => {
+    const el = document.createElement("div");
+    el.className = "hit";
+    const file = h.loc.file.split("/").pop();
+    el.innerHTML = `<span class="k">${esc(h.kind)}</span><span class="at" title="${esc(h.loc.file)}">${esc(file)}:${h.loc.line}</span>` +
+      `<span class="tx">${esc(h.text)}</span>` +
+      (h.via.length ? `<span class="via" title="ports crossed">⇄${h.via.length}</span>` : "") +
+      `<span class="pth">${esc(h.path)}</span>`;
+    const vias = document.createElement("div");
+    vias.className = "vias";
+    vias.hidden = true;
+    for (const v of h.via) {
+      const d = document.createElement("div");
+      d.textContent = `via port ${v.path}` + (v.loc ? `  (${v.loc.file.split("/").pop()}:${v.loc.line})` : "");
+      d.onclick = (e) => { e.stopPropagation(); if (v.loc) jumpToSite(v.signal, v.loc.line); };
+      vias.appendChild(d);
+    }
+    el.onclick = () => {
+      list.querySelectorAll(".hit.active").forEach((x) => x.classList.remove("active"));
+      el.classList.add("active");
+      vias.hidden = !h.via.length ? true : !vias.hidden;
+      jumpToSite(h.signal, h.loc.line);
+    };
+    list.append(el, vias);
+    if (hits.length === 1 && i === 0) el.click();
+  });
+  $("trace-panel").hidden = false;
+  status(`${what}: ${hits.length}`);
+}
+
+/// Shows the source line of a site, in the Instance of the Signal named there.
+async function jumpToSite(signalId, line) {
+  const t = await call("signal_target", { signal: signalId });
+  if (!t) return;
+  const scope = await revealScope(t.scope_path);
+  if (scope != null) {
+    for (const n of treeNodes.values()) n.el.classList.toggle("selected", n.node.id === scope);
+    st.scope = scope;
+    const kids = await call("children", { scope });
+    renderSignals(kids.signals, treeNodes.get(scope)?.node);
+  }
+  await showSource(t.scope, line);
+  selectSignal(signalId, "rtl");
+}
+$("trace-close").onclick = () => ($("trace-panel").hidden = true);
+
+// ---------- context menu ----------
+function contextMenu(e, signalId, fromWave) {
+  e.preventDefault();
+  selectSignal(signalId, fromWave ? "wave" : "rtl");
+  const items = [
+    ["Trace Driver", "D", () => runTrace(signalId, "driver")],
+    ["Trace Load", "L", () => runTrace(signalId, "load")],
+    fromWave ? ["Go to declaration", "dbl-click", () => jumpToSignal(signalId)] : ["Add to waveform", "dbl-click", () => addSignal(signalId)],
+  ];
+  const m = $("ctx-menu");
+  m.innerHTML = "";
+  for (const [label, key, fn] of items) {
+    const d = document.createElement("div");
+    d.innerHTML = `<span>${label}</span><span class="key">${key}</span>`;
+    d.onmousedown = (ev) => { ev.stopPropagation(); m.hidden = true; fn(); };
+    m.appendChild(d);
+  }
+  m.style.left = `${e.clientX}px`;
+  m.style.top = `${e.clientY}px`;
+  m.hidden = false;
+}
+document.addEventListener("mousedown", () => ($("ctx-menu").hidden = true));
+$("source").addEventListener("contextmenu", (e) => {
+  const sid = e.target.dataset?.signal;
+  if (sid) contextMenu(e, Number(sid), false);
+  else e.preventDefault();
+});
+$("signals").addEventListener("contextmenu", (e) => {
+  const row = e.target.closest(".sigrow");
+  if (row?.dataset.signal) contextMenu(e, Number(row.dataset.signal), false);
+});
+$("wave-names").addEventListener("contextmenu", (e) => {
+  const i = [...$("wave-names").children].indexOf(e.target.closest(".row"));
+  const r = visibleRows()[i];
+  if (r && !r.field) contextMenu(e, r.t.row.id, true);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" || st.selected == null || e.ctrlKey || e.altKey) return;
+  if (e.key === "d" || e.key === "D") runTrace(st.selected, "driver");
+  if (e.key === "l" || e.key === "L") runTrace(st.selected, "load");
+});
+
 // ---------- toolbar ----------
 for (const k of ["cursor", "selection", "scope"]) {
   $(`sync-${k}`).onchange = (e) => {

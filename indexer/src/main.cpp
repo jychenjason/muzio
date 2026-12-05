@@ -103,6 +103,14 @@ std::string fnv1a(const std::string& data) {
     return buf;
 }
 
+// slang marks where the declared name goes with `$` (`logic[7:0]$[0:2]`); show it as a space.
+std::string typeName(const Type& t) {
+    auto s = t.toString();
+    for (auto& c : s)
+        if (c == '$') c = ' ';
+    return s;
+}
+
 // Last segment of a hierarchical path (`a.b.g_stage[0]` -> `g_stage[0]`), skipping dots in brackets.
 std::string lastSegment(const std::string& path) {
     int depth = 0;
@@ -293,7 +301,7 @@ private:
             "INSERT OR IGNORE INTO signals(scope_id,parent_signal_id,name,path,kind,direction,type,"
             "width,type_id,file,line,col) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             {scopeId, parent, std::move(name), std::move(path), std::string(kind),
-             dir ? Db::Val(std::string(dir)) : std::nullopt, type.toString(),
+             dir ? Db::Val(std::string(dir)) : std::nullopt, typeName(type),
              (int64_t)type.getBitWidth(), typeId(type), l.file, l.line, l.col});
         signalIds.emplace(std::move(key), id);
         return id;

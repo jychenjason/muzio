@@ -197,7 +197,9 @@ impl Session {
             let g = self.db.signal(id).unwrap();
             let Some(wp) = self.binding.wave_path(id) else { continue };
             if let Some(bits) = wave.value_at(wp, time) {
-                out.push(Annotation { signal: id, name: g.name.clone(), text: value::format(&bits, radix, &self.db, g.type_id) });
+                // Parameters read as numbers, whatever the radix.
+                let r = if g.kind == "parameter" { Radix::Dec } else { radix };
+                out.push(Annotation { signal: id, name: g.name.clone(), text: value::format(&bits, r, &self.db, g.type_id) });
             }
         }
         out

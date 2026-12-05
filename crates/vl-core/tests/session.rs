@@ -38,6 +38,7 @@ fn annotations_show_values_at_cursor() {
     assert_eq!(at(&mut s, 0, "rst_n").as_deref(), Some("0"));
     assert_eq!(at(&mut s, 20, "rst_n").as_deref(), Some("1"));
     assert!(at(&mut s, 0, "chain[0]").is_some());
+    assert_eq!(at(&mut s, 0, "N").as_deref(), Some("2"));
 }
 
 #[test]
