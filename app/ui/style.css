@@ -159,6 +159,7 @@ body.zooming, body.zooming * { cursor: col-resize !important; user-select: none 
 
 /* The left column keeps to its width: what does not fit is cut (titles) or scrolls (lists). */
 #signals-title { min-width: 0; white-space: nowrap; }
-#signals-scope { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
-#signals-title .pane-menu { flex: none; }
+#signals-scope { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1000 auto; }
+/* The kinds button gives way after the scope name, down to its arrow. */
+#signals-title .pane-menu { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #signals-filter input { min-width: 0; box-sizing: border-box; }

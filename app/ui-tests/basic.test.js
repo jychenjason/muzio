@@ -306,7 +306,10 @@ test("Snap to changes puts the Cursor on the clicked signal's nearest change", a
 test("a narrow left column keeps its panes inside it, clear of the source", async () => {
   click(qa("#tree .node").find((e) => e.textContent.includes("u_dut")));
   await until(() => qa("#signals .sigrow").length > 0, "signals");
-  for (const w of [260, LAYOUT["--left-w"].min]) {
+  // Also with the kinds button at its longest.
+  const kindsOf = [SIG_KINDS, ["input", "output", "internal"], ["input", "output", "inout", "internal"]];
+  for (const [w, kinds] of [260, LAYOUT["--left-w"].min].flatMap((w) => kindsOf.map((k) => [w, k]))) {
+    setKinds(kinds);
     applySize("--left-w", w);
     await sleep(50);
     const L = q("#left").getBoundingClientRect();
@@ -314,9 +317,14 @@ test("a narrow left column keeps its panes inside it, clear of the source", asyn
     for (const el of [...q("#left").children, q("#sig-kinds"), q("#sig-filter")]) {
       if (el.classList.contains("splitter")) continue;
       const r = el.getBoundingClientRect();
-      assert(r.right <= L.right + 0.5, `${el.id || el.className} ends at ${r.right}, past the left column's ${L.right} (width ${w})`);
+      assert(r.right <= L.right + 0.5, `${el.id || el.className} ends at ${r.right}, past the left column's ${L.right} (width ${w}, ${q("#sig-kinds").textContent})`);
     }
   }
+  setKinds(["input", "output", "inout", "internal"]);
+  eq(q("#sig-kinds").textContent, "All − param ▾", "the four kinds but parameters");
+  setKinds(["input", "internal"]);
+  eq(q("#sig-kinds").textContent, "in, int ▾", "two kinds");
+  setKinds(SIG_KINDS);
   // The border's handle is still there on both sides of the border.
   const L = q("#left").getBoundingClientRect(), y = L.top + 100;
   for (const dx of [-2, 2]) {

@@ -1334,11 +1334,17 @@ window.addEventListener("resize", applyLayout);
 /// The kinds menu's button and boxes, from cfg.kinds.
 function showKinds() {
   const k = cfg.kinds;
+  // Short, as the button shares the title with the scope: the kinds listed, or All less the
+  // ones left out when that is shorter.
+  const short = { input: "in", output: "out", inout: "inout", internal: "int", parameter: "param" };
+  const shown = SIG_KINDS.filter((x) => k.has(x)), hidden = SIG_KINDS.filter((x) => !k.has(x));
   const label = k.size === SIG_KINDS.length ? "All"
     : k.size === 0 ? "None"
     : ["input", "output", "inout"].every((x) => k.has(x)) && k.size === 3 ? "Ports"
-    : [...k].map((x) => ({ input: "in", output: "out", inout: "inout", internal: "internal", parameter: "param" })[x]).join(", ");
+    : hidden.length < shown.length ? `All − ${hidden.map((x) => short[x]).join(", ")}`
+    : shown.map((x) => short[x]).join(", ");
   $("sig-kinds").textContent = `${label} ▾`;
+  $("sig-kinds").title = `Listed: ${shown.join(", ") || "nothing"}. Click to choose the kinds of signals to list.`;
   for (const b of $("sig-kinds-menu").querySelectorAll("input[data-kind]")) {
     b.checked = b.dataset.kind === "all" ? k.size === SIG_KINDS.length : k.has(b.dataset.kind);
   }
