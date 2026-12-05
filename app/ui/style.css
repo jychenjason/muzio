@@ -22,7 +22,7 @@ button:hover { border-color: var(--accent); }
 #toolbar > #title { margin-left: auto; color: var(--dim); flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
 #stale { background: #5a4310; padding: 4px 8px; }
 main { display: grid; grid-template-columns: var(--left-w) minmax(0, 1fr); min-height: 0; }
-#left { display: grid; grid-template-rows: auto var(--tree-h) auto minmax(0, 1fr); min-height: 0; border-right: 1px solid var(--line); position: relative; }
+#left { display: grid; grid-template-rows: auto var(--tree-h) auto auto minmax(0, 1fr); min-height: 0; border-right: 1px solid var(--line); position: relative; }
 .pane-title { padding: 3px 8px; background: var(--panel); color: var(--dim); border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
 .pane-title button { margin-left: auto; padding: 0 6px; }
 #tree, #signals, #source { overflow: auto; min-height: 0; }
@@ -136,10 +136,20 @@ dialog .hint { color: var(--dim); }
 dialog label.inline { display: inline; }
 dialog label.inline input { display: inline; width: auto; }
 
-.pane-opt { margin-left: auto; font-size: 0.9em; display: flex; align-items: center; gap: 4px; cursor: pointer; }
-.pane-opt input { margin: 0; }
 /* Dragging over the waves: the time span to zoom to. */
 #zoom-band { position: fixed; z-index: 20; pointer-events: none; background: color-mix(in srgb, var(--accent) 18%, transparent);
   border-left: 1px solid var(--accent); border-right: 1px solid var(--accent); }
 #zoom-band span { position: absolute; top: 2px; left: 4px; white-space: nowrap; color: var(--fg); background: #000a; padding: 0 4px; border-radius: 3px; font-size: 11px; }
 body.zooming, body.zooming * { cursor: col-resize !important; user-select: none !important; }
+
+/* Signals pane: kinds to list, and a name filter. */
+.pane-title button.pane-menu { margin-left: auto; padding: 0 6px; font-size: 0.9em; }
+#signals-count { color: var(--ann); }
+#signals-filter { padding: 3px 6px; border-bottom: 1px solid var(--line); background: var(--panel); }
+#signals-filter input { width: 100%; padding: 1px 6px; }
+.popover { position: fixed; z-index: 30; background: var(--panel); border: 1px solid var(--line); border-radius: 4px;
+  padding: 6px 10px; box-shadow: 0 4px 16px #0008; display: flex; flex-direction: column; gap: 3px; }
+.popover label { display: flex; gap: 6px; align-items: center; cursor: pointer; white-space: nowrap; }
+.popover hr { border: 0; border-top: 1px solid var(--line); margin: 3px 0; width: 100%; }
+.popover button { margin-top: 2px; }
+.popover .hint { color: var(--dim); }

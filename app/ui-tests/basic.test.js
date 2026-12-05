@@ -219,16 +219,48 @@ test("pane fonts are set in Settings, saved, and read back", async () => {
   await until(() => !qa("#source .ann").length && !q("#opt-annotate").checked, "values off read back");
 });
 
-test("params in the Signals pane hides and shows parameters, and is saved", async () => {
+test("the Signals pane lists the kinds asked for, filters names, and saves the kinds", async () => {
   const node = qa("#tree .node").find((e) => e.textContent.includes("u_dut"));
   click(node);
-  const names = () => qa("#signals .sigrow .nm").map((e) => e.textContent);
-  await until(() => names().includes("N"), "localparam N listed");
-  click(q("#opt-params"));
-  await until(() => !names().includes("N") && names().length > 0, "N hidden, the rest still listed");
-  await until(async () => (await rc())["signals.parameters"] === "off", "signals.parameters = off");
-  click(q("#opt-params"));
-  await until(() => names().includes("N"), "N back");
+  const names = () => qa("#signals .sigrow .nm").map((e) => e.textContent).sort().join(" ");
+  await until(() => names() === "N chain clk last_pkt result rst_n state", `u_dut's 7 signals (is ${names()})`);
+  eq(q("#sig-kinds").textContent, "All ▾", "button");
+  const menu = q("#sig-kinds-menu"), box = (k) => q(`input[data-kind="${k}"]`, menu);
+  const toggle = (k) => { box(k).checked = !box(k).checked; box(k).dispatchEvent(new Event("change", { bubbles: true })); };
+  click(q("#sig-kinds"));
+  await until(() => !menu.hidden, "the kinds menu");
+  // One kind at a time: All off, then each on and off again.
+  toggle("all");
+  await until(() => names() === "" && q("#sig-kinds").textContent === "None ▾", "none listed");
+  for (const [k, want] of [["input", "clk rst_n"], ["output", "result state"], ["inout", ""], ["internal", "chain last_pkt"], ["parameter", "N"]]) {
+    toggle(k);
+    await until(() => names() === want, `${k}: ${want} (is ${names()})`);
+    toggle(k);
+  }
+  click(q('button[data-preset="input,output,inout"]', menu));
+  await until(() => names() === "clk result rst_n state" && q("#sig-kinds").textContent === "Ports ▾", "Ports");
+  eq(q("#signals-count").textContent, "4/7", "count");
+  await until(async () => (await rc())["signals.show"] === "input,output,inout", "signals.show saved");
+  // Read back from giro.rc, as on opening the directory.
+  await loadSettings(st.lastReq.cwd);
+  await until(() => names() === "clk result rst_n state", "Ports read back");
+  click(document.body); // closes the menu
+  await until(() => menu.hidden, "menu closed");
+  // The name filter, with the kinds.
+  const f = q("#sig-filter");
+  const type = (v) => { f.value = v; f.dispatchEvent(new Event("input")); };
+  type("r*");
+  await until(() => names() === "result rst_n", `r* (is ${names()})`);
+  type("st");
+  await until(() => names() === "rst_n state", "st anywhere");
+  click(q("#sig-kinds"));
+  toggle("all");
+  type("*pkt");
+  await until(() => names() === "last_pkt" && q("#signals-count").textContent === "1/7", "*pkt among all");
+  key("Escape", f);
+  await until(() => names().split(" ").length === 7 && f.value === "", "Escape clears the filter");
+  await until(async () => (await rc())["signals.show"] === "all", "signals.show = all");
+  click(document.body);
 });
 
 test("dragging over the waves zooms to that span; the Cursor stays", async () => {

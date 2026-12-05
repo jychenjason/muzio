@@ -3,6 +3,9 @@
 module tb_top;
   logic clk = 0;
   int   total = 0;
+  wire  pin;                        // driven through an inout port
+  logic oe = 1, d = 0, q;
+  pad u_pad (.io(pin), .oe(oe), .d(d), .q(q));
   always #5 clk = ~clk;
 
   function int add_one(input int x);
@@ -46,6 +49,17 @@ module tb_top;
   initial begin
     $dumpfile("sim.fst");
     $dumpvars(0, tb_top);
+    #15 d = 1;
+    #10 oe = 0;
     #40 $finish;
   end
+endmodule
+
+// A module with ports of each direction, inout among them (Signals pane kinds).
+module pad (inout wire io, input logic oe, input logic d, output logic q);
+  localparam int DRIVE = 1;
+  logic seen;                       // internal
+  assign io = oe ? d : 1'bz;
+  assign q = io;
+  assign seen = q;
 endmodule

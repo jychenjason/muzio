@@ -130,10 +130,29 @@ async function selectScope(id) {
 }
 
 let shownSignals = { signals: [], node: null };
+const SIG_KINDS = ["input", "output", "inout", "internal", "parameter"];
+/// The kind a Signal is listed under (Signals pane's kinds menu).
+function sigKind(g) {
+  if (g.kind === "parameter") return "parameter";
+  if (g.direction === "in") return "input";
+  if (g.direction === "out") return "output";
+  if (g.direction === "inout" || g.direction === "ref") return "inout";
+  return "internal";
+}
+/// The name filter as a test: plain text matches anywhere; `*` and `?` match the whole name.
+function nameTest(text) {
+  const f = text.trim().toLowerCase();
+  if (!f) return () => true;
+  if (!/[*?]/.test(f)) return (n) => n.toLowerCase().includes(f);
+  const re = new RegExp("^" + f.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$");
+  return (n) => re.test(n.toLowerCase());
+}
 function renderSignals(signals, node) {
   shownSignals = { signals, node };
-  // Parameters only when asked for (Signals pane's "params").
-  if (!cfg.params) signals = signals.filter((g) => g.kind !== "parameter");
+  const all = signals.length;
+  const test = nameTest($("sig-filter").value);
+  signals = signals.filter((g) => cfg.kinds.has(sigKind(g)) && test(g.name));
+  $("signals-count").textContent = signals.length < all ? `${signals.length}/${all}` : "";
   $("signals-scope").textContent = node ? node.path : "";
   const box = $("signals");
   box.innerHTML = "";
@@ -1200,7 +1219,7 @@ const LAYOUT = {
   // CSS variable: rc key, the element whose size it is, smallest size, largest size now.
   "--left-w": { key: "layout.left_width", el: "left", w: true, min: 180, max: () => innerWidth - 360 },
   "--tree-h": { key: "layout.hierarchy_height", el: "tree", min: 60,
-    max: () => $("left").clientHeight - 60 - 2 * $("signals-title").offsetHeight },
+    max: () => $("left").clientHeight - 60 - 2 * $("signals-title").offsetHeight - $("signals-filter").offsetHeight },
   "--wave-h": { key: "layout.wave_height", el: "wave-pane", min: 140,
     max: () => innerHeight - $("toolbar").offsetHeight - $("stale").offsetHeight - $("status").offsetHeight - 140 },
   "--trace-h": { key: "layout.trace_height", el: "trace-panel", min: 70, max: () => $("source-pane").clientHeight - 100 },
@@ -1210,7 +1229,7 @@ const LAYOUT = {
     max: () => $("wave-pane").clientWidth - $("wave-head-names").offsetWidth - 200 },
 };
 const FONT_PANES = ["hierarchy", "signals", "source"];
-const cfg = { dir: null, path: "", layout: {}, fonts: {}, annotate: true, params: true, snap: false };
+const cfg = { dir: null, path: "", layout: {}, fonts: {}, annotate: true, kinds: new Set(SIG_KINDS), snap: false };
 const onOff = (v, dflt) => (v == null ? dflt : !/^(off|false|no|0)$/i.test(v));
 
 /// Sizes a pane within its limits now; `cfg.layout` keeps what was asked, so a window made
@@ -1256,10 +1275,15 @@ async function loadSettings(dir) {
     cfg.fonts[p] = { family: val[`font.${p}`] || "", size: size >= 6 && size <= 72 ? size : null };
   }
   cfg.annotate = onOff(val["source.values"], true);
-  cfg.params = onOff(val["signals.parameters"], true);
+  // signals.show: kinds listed (`all`, or some of input, output, inout, internal, parameter).
+  // The older signals.parameters = off means all but parameters.
+  const show = val["signals.show"];
+  if (show != null) cfg.kinds = new Set(/^\s*all\s*$/i.test(show) ? SIG_KINDS : show.split(/[\s,]+/).filter((k) => SIG_KINDS.includes(k)));
+  else cfg.kinds = new Set(SIG_KINDS.filter((k) => k !== "parameter" || onOff(val["signals.parameters"], true)));
+  showKinds();
+  renderSignals(shownSignals.signals, shownSignals.node);
   cfg.snap = onOff(val["wave.snap"], false);
   $("opt-snap").checked = cfg.snap;
-  if ($("opt-params").checked !== cfg.params) { $("opt-params").checked = cfg.params; renderSignals(shownSignals.signals, shownSignals.node); }
   applyLayout(); applyFonts();
   if ($("opt-annotate").checked !== cfg.annotate) applyAnnotate();
   viewChanged();
@@ -1306,11 +1330,48 @@ document.querySelectorAll(".splitter").forEach((h) => {
 });
 window.addEventListener("resize", applyLayout);
 
-$("opt-params").onchange = (e) => {
-  cfg.params = e.target.checked;
-  saveSettings({ "signals.parameters": cfg.params ? "on" : "off" });
+// Signals pane: the kinds menu and the name filter.
+/// The kinds menu's button and boxes, from cfg.kinds.
+function showKinds() {
+  const k = cfg.kinds;
+  const label = k.size === SIG_KINDS.length ? "All"
+    : k.size === 0 ? "None"
+    : ["input", "output", "inout"].every((x) => k.has(x)) && k.size === 3 ? "Ports"
+    : [...k].map((x) => ({ input: "in", output: "out", inout: "inout", internal: "internal", parameter: "param" })[x]).join(", ");
+  $("sig-kinds").textContent = `${label} ▾`;
+  for (const b of $("sig-kinds-menu").querySelectorAll("input[data-kind]")) {
+    b.checked = b.dataset.kind === "all" ? k.size === SIG_KINDS.length : k.has(b.dataset.kind);
+  }
+}
+function setKinds(kinds) {
+  cfg.kinds = new Set(kinds);
+  showKinds();
   renderSignals(shownSignals.signals, shownSignals.node);
+  const v = cfg.kinds.size === SIG_KINDS.length ? "all" : SIG_KINDS.filter((k) => cfg.kinds.has(k)).join(",");
+  saveSettings({ "signals.show": v || "none", "signals.parameters": null });
+}
+$("sig-kinds").onclick = (e) => {
+  const m = $("sig-kinds-menu");
+  if (!m.hidden) { m.hidden = true; return; }
+  const r = e.currentTarget.getBoundingClientRect();
+  m.hidden = false;
+  m.style.top = `${r.bottom + 2}px`;
+  m.style.left = `${Math.max(4, r.right - m.offsetWidth)}px`;
+  e.stopPropagation();
 };
+$("sig-kinds-menu").addEventListener("change", (e) => {
+  const k = e.target.dataset.kind;
+  if (k === "all") setKinds(e.target.checked ? SIG_KINDS : []);
+  else setKinds(SIG_KINDS.filter((x) => (x === k ? e.target.checked : cfg.kinds.has(x))));
+});
+$("sig-kinds-menu").addEventListener("click", (e) => {
+  if (e.target.dataset.preset) setKinds(e.target.dataset.preset.split(","));
+});
+$("sig-kinds-menu").addEventListener("mousedown", (e) => e.stopPropagation());
+document.addEventListener("mousedown", () => ($("sig-kinds-menu").hidden = true));
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("sig-kinds-menu").hidden = true; });
+$("sig-filter").addEventListener("input", () => renderSignals(shownSignals.signals, shownSignals.node));
+$("sig-filter").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.target.value = ""; renderSignals(shownSignals.signals, shownSignals.node); } });
 $("opt-snap").onchange = (e) => {
   cfg.snap = e.target.checked;
   saveSettings({ "wave.snap": cfg.snap ? "on" : "off" });

@@ -31,8 +31,9 @@
     <section id="left">
       <div class="pane-title">Hierarchy</div>
       <div id="tree" class="drop-rtl"></div>
-      <div class="pane-title" id="signals-title"><div class="splitter row" data-var="--tree-h" data-dir="1" title="Drag to resize; double-click to reset"></div>Signals <span id="signals-scope"></span>
-        <label class="pane-opt" title="Show parameters and localparams in the list"><input type="checkbox" id="opt-params" checked /> params</label></div>
+      <div class="pane-title" id="signals-title"><div class="splitter row" data-var="--tree-h" data-dir="1" title="Drag to resize; double-click to reset"></div>Signals <span id="signals-scope"></span> <span id="signals-count"></span>
+        <button type="button" id="sig-kinds" class="pane-menu" title="Which kinds of signals to list">All ▾</button></div>
+      <div id="signals-filter"><input id="sig-filter" placeholder="filter names: text, or * ? wildcards" spellcheck="false" /></div>
       <div id="signals" class="drop-rtl"></div>
       <div class="splitter col" data-var="--left-w" data-dir="1" title="Drag to resize; double-click to reset"></div>
     </section>
@@ -74,6 +75,18 @@
   <footer id="status"><span id="status-msg">Ready</span><a id="diag-link" href="#"></a></footer>
 
   <div id="ctx-menu" hidden></div>
+  <div id="sig-kinds-menu" class="popover" hidden>
+    <label><input type="checkbox" data-kind="all" /> All</label>
+    <hr />
+    <label><input type="checkbox" data-kind="input" /> Input</label>
+    <label><input type="checkbox" data-kind="output" /> Output</label>
+    <label><input type="checkbox" data-kind="inout" /> Inout <span class="hint">(and ref)</span></label>
+    <label><input type="checkbox" data-kind="internal" /> Internal <span class="hint">(not a port)</span></label>
+    <label><input type="checkbox" data-kind="parameter" /> Parameter</label>
+    <hr />
+    <button type="button" data-preset="input,output,inout">Ports</button>
+    <button type="button" data-preset="internal,parameter">Internal</button>
+  </div>
   <dialog id="open-dialog">
     <form method="dialog">
       <h3>Open design</h3>

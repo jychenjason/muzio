@@ -84,7 +84,11 @@ re-index).
 
 **Hierarchy and source**
 - Click an Instance to see its source and its Signals; double-click to expand it.
-- **params** in the Signals pane's title shows or hides parameters and localparams.
+- The Signals pane lists the kinds chosen in its title's menu: **All**, or any of **Input**,
+  **Output**, **Inout** (with `ref`), **Internal** (not a port) and **Parameter**; **Ports** and
+  **Internal** pick those groups. The box under the title filters names: plain text matches
+  anywhere, `*` and `?` match the whole name (`r*`, `*_q`); Esc clears it. The title shows how
+  many are listed, e.g. `4/7`.
 - Values at the Cursor are printed next to each signal in the source (**Cursor sync**).
 - **Selection sync**: a signal selected in the source or Signals list is selected in the
   waveform, and the other way round. **Scope sync**: selecting an Instance shows its source.
@@ -146,7 +150,7 @@ layout.left_width = 400          # px; also layout.hierarchy_height, layout.wave
 font.source = Ubuntu Mono        # also font.hierarchy, font.signals
 font.source.size = 15
 source.values = off              # on (default) | off
-signals.parameters = off         # on (default) | off: parameters in the Signals list
+signals.show = input,output      # all (default), or some of input, output, inout, internal, parameter
 wave.snap = on                   # off (default) | on: Snap to changes
 ```
 
