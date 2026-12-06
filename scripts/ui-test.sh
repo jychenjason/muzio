@@ -21,6 +21,8 @@ for t in "${TESTS[@]}"; do
   dir=$(sed -n 's|^// dir: *||p' "$t" | head -1)
   read -r -a args <<< "$(sed -n 's|^// args: *||p' "$t" | head -1)"
   echo "== $(basename "$t")  ($dir)"
+  # Each file starts from the default settings: a muzio.rc left by a run by hand would change them.
+  rm -f "$ROOT/$dir/muzio.rc"
   (cd "$ROOT/$dir" && MUZIO_UI_TEST="$t" "${RUN[@]}" "$MUZIO" "${args[@]}" 2>/dev/null) || status=1
 done
 exit $status
