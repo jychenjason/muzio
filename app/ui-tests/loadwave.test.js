@@ -39,3 +39,20 @@ test("a file that is not there: an error, the waveform loaded stays; a VCD loads
   await until(loaded, "rows read");
   assert(st.tracks.every((t) => t.row.bound) && st.tracks[0].track.changes.length > 5, "read from the VCD");
 });
+
+test("a refetch asked while the values of one are read is not lost", async () => {
+  await until(loaded, "rows read");
+  const orig = refreshValues;
+  let inValues = null;
+  refreshValues = async () => { inValues?.(); await sleep(150); return orig(); };
+  try {
+    const reached = new Promise((r) => (inValues = r));
+    const first = refetchTracks();
+    await reached; // the first pass reads the values now
+    inValues = null;
+    st.tracks[0].loading = { id: null, progress: 0 }; // as loadWave marks them
+    refetchTracks();
+    await first;
+    await until(loaded, "the row read again", 3000);
+  } finally { refreshValues = orig; }
+});

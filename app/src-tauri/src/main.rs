@@ -272,12 +272,13 @@ fn reload_wave(app: State<App>) -> CmdResult<OpenInfo> {
 /// waveform, if any, stays.
 #[tauri::command]
 fn load_wave(app: State<App>, path: String) -> CmdResult<OpenInfo> {
+    // A file that is not there changes nothing, not even the reads in progress.
+    let full = with(&app, |l| Ok(Path::new(&l.req.cwd).join(&path)))?;
+    if !full.is_file() {
+        return Err(format!("no such Waveform File: {}", full.display()));
+    }
     app.cancel_all();
     with(&app, |l| {
-        let full = Path::new(&l.req.cwd).join(&path);
-        if !full.is_file() {
-            return Err(format!("no such Waveform File: {}", full.display()));
-        }
         l.session = Session::open(&l.db_path, Some(&full), l.session.rules.clone()).map_err(err)?;
         l.req.wave = Some(path);
         Ok(open_info(l))

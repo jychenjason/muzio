@@ -832,12 +832,13 @@ let refetching = null, refetchAgain = false;
 async function refetchTracks() {
   if (refetching) { refetchAgain = true; return refetching; }
   refetching = (async () => {
+    // Asked again at any point of a pass (also while the values are read): one more pass.
     do {
       refetchAgain = false;
       await fetchTracks(st.tracks, viewReq());
+      await refreshValues();
+      renderWaveRows();
     } while (refetchAgain);
-    await refreshValues();
-    renderWaveRows();
   })();
   try { await refetching; } finally { refetching = null; }
 }
