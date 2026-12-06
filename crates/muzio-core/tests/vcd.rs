@@ -128,8 +128,8 @@ fn elements_of_a_large_array_are_made_when_asked_for() {
         assert_eq!(s.db.signal_by_path("tb_top.big[4321]").unwrap().id, id);
         assert_eq!(s.db.signal(id).unwrap().path, "tb_top.big[4321]");
         assert!(s.binding.wave_path(id).is_some(), "{ext}: big[4321] unbound");
-        assert_eq!(s.values_at(&[id], 5, Radix::Hex), vec![Some("e1".into())], "{ext}");
-        assert_eq!(s.values_at(&[id], 25, Radix::Hex), vec![Some("7e".into())], "{ext}");
+        assert_eq!(s.values_at(&[id], 5, Radix::Hex), vec![Some("'he1".into())], "{ext}");
+        assert_eq!(s.values_at(&[id], 25, Radix::Hex), vec![Some("'h7e".into())], "{ext}");
         // Tracing an element finds the array's drivers.
         assert!(!muzio_core::trace::trace(&s.db, id, muzio_core::trace::Role::Driver).is_empty());
     }

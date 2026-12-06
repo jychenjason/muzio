@@ -65,10 +65,10 @@ fn a_parameters_value_follows_the_radix() {
 }
 
 fn eq_radixes(all: &[String]) {
-    assert_eq!(all[0], "00000002", "hex");
-    assert_eq!(all[1], "2", "dec");
-    assert_eq!(all[2], format!("{:032b}", 2), "bin");
-    assert_eq!(all[3], "2", "signed");
+    assert_eq!(all[0], "'h2", "hex");
+    assert_eq!(all[1], "'d2", "dec");
+    assert_eq!(all[2], format!("'b{:032b}", 2), "bin");
+    assert_eq!(all[3], "'sd2", "signed");
 }
 
 #[test]
@@ -83,8 +83,8 @@ fn annotations_show_values_at_cursor() {
     assert_eq!(at(&mut s, 0, "rst_n").as_deref(), Some("0"));
     assert_eq!(at(&mut s, 20, "rst_n").as_deref(), Some("1"));
     assert!(at(&mut s, 0, "chain[0]").is_some());
-    // A parameter in the radix asked for, as any value (an int: 32 bits).
-    assert_eq!(at(&mut s, 0, "N").as_deref(), Some("00000002"));
+    // A parameter in the radix asked for, as any value.
+    assert_eq!(at(&mut s, 0, "N").as_deref(), Some("'h2"));
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn struct_track_splits_fields() {
     let v = all(&s);
     let fields = s.struct_tracks(pkt, Radix::Dec, v).unwrap();
     assert_eq!(fields.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(), ["tag", "data"]);
-    assert_eq!(fields[0].1.last().unwrap().text, "7");
+    assert_eq!(fields[0].1.last().unwrap().text, "'d7");
 }
 
 #[test]
@@ -186,4 +186,20 @@ fn an_instance_made_by_a_macro_is_at_the_macros_use_with_its_expansion() {
     // Its signals are bound as any other Instance's.
     let q = s.db.signal_by_path("tb_top.u_leaf_a.q").unwrap().id;
     assert!(s.binding.wave_path(q).is_some());
+}
+
+#[test]
+fn a_value_is_found_however_it_is_written() {
+    let mut s = session();
+    let result = s.db.signal_by_path("tb_top.result").unwrap().id;
+    // result reads 'h15 from some time on: the same time whether typed bare, with 'h or 8'h.
+    let at = |s: &mut Session, text: &str, r: Radix| s.find_value(result, 0, text, r);
+    let want = at(&mut s, "15", Radix::Hex);
+    assert!(want.is_some(), "found");
+    assert_eq!(at(&mut s, "'h15", Radix::Hex), want);
+    assert_eq!(at(&mut s, "8'h15", Radix::Hex), want);
+    assert_eq!(at(&mut s, "8'H015", Radix::Hex), want, "case and leading zeros");
+    assert_eq!(at(&mut s, "'d21", Radix::Dec), want, "in decimal");
+    assert_eq!(at(&mut s, "21", Radix::Dec), want);
+    assert!(at(&mut s, "'h16", Radix::Hex).is_none(), "a value that never occurs");
 }

@@ -45,6 +45,6 @@ fn locals_have_values() {
     let mut s = Session::open(common::golden_db("locals"), Some(&common::golden_wave("locals", "fst")), vec![]).unwrap();
     let id = |s: &Session, p: &str| s.db.signal_by_path(p).unwrap().id;
     let (a, b, seen) = (id(&s, "tb_top.unnamedblk1.a"), id(&s, "tb_top.unnamedblk3.b"), id(&s, "tb_top.add_one.seen"));
-    assert_eq!(s.values_at(&[a, b, seen], 5, Radix::Hex), vec![Some("00000003".into()), Some("5".into()), Some("00000000".into())]);
-    assert_eq!(s.values_at(&[a, b, seen], 25, Radix::Hex), vec![Some("00000004".into()), Some("a".into()), Some("00000003".into())]);
+    assert_eq!(s.values_at(&[a, b, seen], 5, Radix::Hex), vec![Some("'h3".into()), Some("'h5".into()), Some("'h0".into())]);
+    assert_eq!(s.values_at(&[a, b, seen], 25, Radix::Hex), vec![Some("'h4".into()), Some("'ha".into()), Some("'h3".into())]);
 }

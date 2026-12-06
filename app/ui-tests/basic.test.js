@@ -51,7 +51,7 @@ test("value search finds a value of result and lands where it holds", async () =
   clickWaveAt(0, 1); // selects result
   await until(() => st.selectedRows.has(1), "result selected");
   // A value result takes later: read the track and search for it.
-  const ch = st.tracks[1].track.changes.filter((c) => c.time > 0 && /^[0-9a-f]+$/.test(c.text));
+  const ch = st.tracks[1].track.changes.filter((c) => c.time > 0 && /^'h[0-9a-f]+$/.test(c.text));
   assert(ch.length >= 2, "result never changes");
   const want = ch[ch.length - 1];
   const input = q("#value-search");
@@ -67,10 +67,10 @@ test("value search finds a value of result and lands where it holds", async () =
 test("radix change reformats values", async () => {
   const sel = q("#radix");
   sel.value = "dec"; sel.dispatchEvent(new Event("change"));
-  const want = String(parseInt(st.tracks[1].track.changes.at(-1).text, 16));
+  const want = "'d" + parseInt(st.tracks[1].track.changes.at(-1).text.replace("'h", ""), 16);
   await until(() => idle() && waveValues()[1] === want, `decimal value ${want} (is ${waveValues()[1]})`);
   sel.value = "hex"; sel.dispatchEvent(new Event("change"));
-  await until(() => idle() && /^[0-9a-f]+$/.test(waveValues()[1]), "hex again");
+  await until(() => idle() && /^'h[0-9a-f]+$/.test(waveValues()[1]), "hex again");
 });
 
 test("Trace Driver lists the drivers of result", async () => {
@@ -340,4 +340,28 @@ test("cleanup: settings back to defaults, muzio.rc removed", async () => {
   await loadSettings(st.lastReq.cwd);
   eq(Object.keys(await rc()).length, 0, "muzio.rc keys");
   assert(q("#opt-annotate").checked, "values on");
+});
+
+test("values read as Verilog numbers in each radix; the value search takes them with or without the base", async () => {
+  await addSignals([await invoke("signal_by_path", { path: "tb_top.result" })]);
+  await until(loaded, "rows read");
+  const sel = q("#radix");
+  const ri = st.tracks.findLastIndex((t) => t.row.path === "tb_top.result");
+  const clk = st.tracks.findIndex((t) => t.row.path === "tb_top.clk");
+  const last = () => st.tracks[ri].track.changes.at(-1);
+  const n = () => parseInt(last().text.replace(/^'h/, ""), 16);
+  await until(() => idle() && /^'h[1-9a-f][0-9a-f]*$/.test(last().text), `hex without leading zeros (is ${last().text})`);
+  const v = n();
+  for (const [r, want] of [["dec", `'d${v}`], ["bin", `'b${v.toString(2).padStart(8, "0")}`], ["signed", `'sd${v}`], ["hex", `'h${v.toString(16)}`]]) {
+    sel.value = r; sel.dispatchEvent(new Event("change"));
+    await until(() => idle() && last().text === want, `${r}: ${want} (is ${last().text})`);
+  }
+  if (clk >= 0) eq(st.tracks[clk].track.changes.at(-1).text.length, 1, "a 1-bit value: its bit alone");
+  // Searching for 8'h.. lands on the change that shows it.
+  st.selectedRows = new Set([ri]); selectSignal(st.tracks[ri].row.id, "wave", false);
+  await setCursor(0);
+  const input = q("#value-search");
+  input.value = `8'h${v.toString(16).padStart(2, "0")}`;
+  key("Enter", input);
+  await until(() => st.cursor === last().time, `found with 8'h (cursor ${st.cursor}, want ${last().time})`);
 });

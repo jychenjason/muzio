@@ -104,6 +104,9 @@ Loading another file the same way switches to it.
   anywhere, `*` and `?` match the whole name (`r*`, `*_q`); Esc clears it. The title shows how
   many are listed, e.g. `4/7`.
 - Values at the Cursor are printed next to each signal in the source (**Cursor sync**).
+- Values, in the source and the waveform alike, read as Verilog numbers in the **Radix** chosen:
+  `'h1f` (no leading zeros), `'d31`, `'sd-` as `-'sd1`, `'b00011111` (every bit); a 1-bit
+  value is its bit (`0`, `1`, `x`, `z`); enum values and aliases show their names. Parameters too.
 - **Selection sync**: a signal selected in the source or Signals list is selected in the
   waveform, and the other way round. **Scope sync**: selecting an Instance shows its source.
 
@@ -170,7 +173,7 @@ Loading another file the same way switches to it.
 | zoom | Ctrl + wheel, **+** / **−**, **Fit** |
 | pan | Shift + wheel |
 | previous / next change | ← / →, or **◀ edge** / **edge ▶** |
-| find a value | type it in **find value** (in the current radix), Enter |
+| find a value | type it in **find value** (in the current radix, with or without its base: `15`, `'h15`, `8'h15`), Enter |
 | cancel a long search | Esc or **Cancel** |
 | select rows | click; Ctrl+click adds or takes away one, Shift+click the rows from the last one clicked |
 | remove rows | select, Delete |

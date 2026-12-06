@@ -52,11 +52,11 @@ fn an_alias_set_by_hand_is_used_and_can_be_removed() {
     let a = muzio_core::alias::parse("3 THREE\n6 SIX\n").unwrap();
     s.set_alias(code, a);
     let t = texts(&mut s, "tb_top.code");
-    assert_eq!(t, ["0", "THREE", "SIX"], "a value without a name keeps its number");
+    assert_eq!(t, ["'h0", "THREE", "SIX"], "a value without a name keeps its number");
     assert_eq!(s.values_at(&[code], s.end_time(), Radix::Hex), vec![Some("SIX".to_string())]);
     assert_eq!(s.find_value(code, 0, "six", Radix::Hex).is_some(), true, "a value is found by its name");
     let st = s.db.signal_by_path("tb_top.u_ctrl.st").unwrap().id;
     s.set_alias(st, vec![]);
-    assert_eq!(texts(&mut s, "tb_top.u_ctrl.st")[..2], ["0", "1"], "removed: numbers, not looked for again");
+    assert_eq!(texts(&mut s, "tb_top.u_ctrl.st")[..2], ["'h0", "'h1"], "removed: numbers, not looked for again");
     assert_eq!(s.alias_from_source(st).len(), 4, "the source still offers them");
 }

@@ -56,56 +56,110 @@ fn to_u64(bits: &str) -> Option<u64> {
     u64::from_str_radix(bits, 2).ok()
 }
 
+/// A value in `radix`, written as Verilog writes a number with that base: `'h1f` (no leading
+/// zeros), `'d31`, `'sd-` as `-'sd5`, `'b00011111` (every bit). A 1-bit value is its bit alone.
 pub fn format_radix(bits: &str, radix: Radix) -> String {
     if bits.is_empty() || !bits.chars().all(|c| matches!(c, '0' | '1' | 'x' | 'z' | 'X' | 'Z')) {
         return bits.to_string();
     }
+    if bits.len() == 1 {
+        return bits.to_ascii_lowercase();
+    }
     let unknown = bits.chars().any(|c| !matches!(c, '0' | '1'));
     match radix {
-        Radix::Bin => bits.to_string(),
-        Radix::Hex => {
-            let pad = (4 - bits.len() % 4) % 4;
-            let padded: String = "0".repeat(pad) + bits;
-            padded
-                .as_bytes()
-                .chunks(4)
-                .map(|nib| {
-                    let s = std::str::from_utf8(nib).unwrap();
-                    if s.contains(['x', 'X']) {
-                        'x'
-                    } else if s.contains(['z', 'Z']) {
-                        'z'
-                    } else {
-                        char::from_digit(u32::from_str_radix(s, 2).unwrap(), 16).unwrap()
-                    }
-                })
-                .collect()
-        }
-        Radix::Dec | Radix::Signed if unknown => "x".into(),
+        Radix::Bin => format!("'b{}", bits.to_ascii_lowercase()),
+        Radix::Hex => format!("'h{}", hex_digits(bits)),
+        Radix::Dec if unknown => "'dx".into(),
+        Radix::Signed if unknown => "'sdx".into(),
         Radix::Dec => match to_u64(bits) {
-            Some(n) => n.to_string(),
+            Some(n) => format!("'d{n}"),
             None => format_radix(bits, Radix::Hex),
         },
         Radix::Signed => match to_u64(bits) {
             Some(n) => {
                 let w = bits.len() as u32;
-                if w < 64 && bits.starts_with('1') { (n as i64 - (1i64 << w)).to_string() } else { (n as i64).to_string() }
+                let v = if w < 64 && bits.starts_with('1') { n as i64 - (1i64 << w) } else { n as i64 };
+                if v < 0 { format!("-'sd{}", v.unsigned_abs()) } else { format!("'sd{v}") }
             }
             None => format_radix(bits, Radix::Hex),
         },
     }
 }
 
+/// Hex digits of `bits` without leading zeros (one digit at least); a nibble with an x or z
+/// reads x or z.
+fn hex_digits(bits: &str) -> String {
+    let pad = (4 - bits.len() % 4) % 4;
+    let padded: String = "0".repeat(pad) + bits;
+    let digits: String = padded
+        .as_bytes()
+        .chunks(4)
+        .map(|nib| {
+            let s = std::str::from_utf8(nib).unwrap();
+            if s.contains(['x', 'X']) {
+                'x'
+            } else if s.contains(['z', 'Z']) {
+                'z'
+            } else {
+                char::from_digit(u32::from_str_radix(s, 2).unwrap(), 16).unwrap()
+            }
+        })
+        .collect();
+    let t = digits.trim_start_matches('0');
+    if t.is_empty() { "0".into() } else { t.into() }
+}
+
+/// A value as typed or shown, for comparing: lower case, without a Verilog base prefix (`'h`,
+/// `8'h`, `'sd`…) and without leading zeros, its sign kept. A name stays as it is.
+pub fn plain_number(text: &str) -> String {
+    let t = text.trim().to_ascii_lowercase();
+    let (neg, rest) = match t.strip_prefix('-') { Some(r) => (true, r), None => (false, t.as_str()) };
+    let body = match rest.find('\'') {
+        Some(q) if rest[..q].chars().all(|c| c.is_ascii_digit()) => {
+            let after = &rest[q + 1..];
+            let after = after.strip_prefix('s').unwrap_or(after);
+            match after.chars().next() {
+                Some('h' | 'd' | 'b' | 'o') => &after[1..],
+                _ => return t,
+            }
+        }
+        Some(_) => return t,
+        None => rest,
+    };
+    let body = body.replace('_', "");
+    if body.is_empty() || !body.chars().all(|c| c.is_ascii_hexdigit() || matches!(c, 'x' | 'z')) {
+        return t;
+    }
+    let digits = body.trim_start_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    if neg && digits != "0" { format!("-{digits}") } else { digits.to_string() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn radix_formats() {
-        assert_eq!(format_radix("00010011", Radix::Hex), "13");
-        assert_eq!(format_radix("10011", Radix::Hex), "13");
-        assert_eq!(format_radix("1x0011", Radix::Hex), "x3");
-        assert_eq!(format_radix("11111110", Radix::Signed), "-2");
-        assert_eq!(format_radix("11111110", Radix::Dec), "254");
-        assert_eq!(format_radix("1z", Radix::Dec), "x");
+    fn radix_formats_as_verilog_numbers() {
+        assert_eq!(format_radix("00010011", Radix::Hex), "'h13", "no leading zeros");
+        assert_eq!(format_radix("10011", Radix::Hex), "'h13");
+        assert_eq!(format_radix("00000000", Radix::Hex), "'h0");
+        assert_eq!(format_radix("1x0011", Radix::Hex), "'hx3");
+        assert_eq!(format_radix("0000x011", Radix::Hex), "'hx", "a leading zero nibble goes, one with an x reads x");
+        assert_eq!(format_radix("11111110", Radix::Signed), "-'sd2");
+        assert_eq!(format_radix("01111110", Radix::Signed), "'sd126");
+        assert_eq!(format_radix("11111110", Radix::Dec), "'d254");
+        assert_eq!(format_radix("1z", Radix::Dec), "'dx");
+        assert_eq!(format_radix("0011", Radix::Bin), "'b0011", "binary keeps every bit");
+        assert_eq!(format_radix("1", Radix::Hex), "1", "one bit: the bit alone");
+        assert_eq!(format_radix("Z", Radix::Dec), "z");
+    }
+
+    #[test]
+    fn typed_and_shown_values_compare_without_base_and_leading_zeros() {
+        for (a, b) in [("'h13", "13"), ("8'h13", "0013"), ("'b0011", "11"), ("'d254", "254"), ("-'sd2", "-2"), ("'hX3", "x3"), ("'h0", "0")] {
+            assert_eq!(plain_number(a), plain_number(b), "{a} ~ {b}");
+        }
+        assert_eq!(plain_number("IDLE"), "idle", "a name is a name");
+        assert_ne!(plain_number("'h13"), plain_number("'h14"));
     }
 }

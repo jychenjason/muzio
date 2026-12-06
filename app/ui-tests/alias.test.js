@@ -25,7 +25,7 @@ test("an FSM in localparams shows its state names, in the waves, the value colum
   const top = await addPath("tb_top.state");
   eq(texts(top).slice(0, 2), ["S_IDLE", "S_WAIT"], "through the port");
   const code = await addPath("tb_top.code");
-  eq(texts(code), ["0", "3", "6"], "no alias: numbers");
+  eq(texts(code), ["'h0", "'h3", "'h6"], "no alias: numbers");
 });
 
 test("the Alias dialog: text checked, applied; From source; Clear removes", async () => {
@@ -46,7 +46,7 @@ test("the Alias dialog: text checked, applied; From source; Clear removes", asyn
   q("#alias-text").value = "3 THREE\n0x6 = SIX  # comment";
   q("#alias-ok").click();
   await until(() => !q("#alias-dialog").open && loaded() && texts(code).includes("SIX"), "applied");
-  eq(texts(code), ["0", "THREE", "SIX"]);
+  eq(texts(code), ["'h0", "THREE", "SIX"]);
 
   // From source on the FSM, after Clear.
   const ti = row("tb_top.u_ctrl.st");
@@ -56,7 +56,7 @@ test("the Alias dialog: text checked, applied; From source; Clear removes", asyn
   q("#alias-clear").click();
   eq(q("#alias-text").value, "");
   q("#alias-ok").click();
-  await until(() => !q("#alias-dialog").open && loaded() && texts(ti)[1] === "1", "removed: numbers");
+  await until(() => !q("#alias-dialog").open && loaded() && texts(ti)[1] === "'h1", "removed: numbers");
   await aliasDialog(st.tracks[ti].row.id);
   q("#alias-source").click();
   eq(q("#alias-text").value.split("\n")[1], "1 S_WAIT", "From source brings them back");

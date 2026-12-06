@@ -397,13 +397,14 @@ pub(crate) fn lower_case<'a>(pred: impl Fn(&str) -> bool + 'a) -> impl Fn(&[u8])
 /// Whether a value, displayed in `radix` with the Signal's type, reads `text` (case ignored).
 /// Signals repeat values, so each distinct one is formatted once (a bounded cache).
 pub(crate) fn value_matcher<'a>(db: &'a DesignDb, type_id: Option<TypeId>, text: &str, radix: Radix, alias: Option<Arc<crate::alias::Alias>>) -> impl Fn(&str) -> bool + 'a {
-    let want = text.trim().to_lowercase();
+    // `13`, `'h13` and `8'h0013` are the same value: compared without base and leading zeros.
+    let want = value::plain_number(text);
     let seen = RefCell::new(HashMap::<String, bool>::new());
     move |bits: &str| {
         if let Some(m) = seen.borrow().get(bits) {
             return *m;
         }
-        let m = value::format_as(bits, radix, db, type_id, alias.as_deref()).to_lowercase() == want;
+        let m = value::plain_number(&value::format_as(bits, radix, db, type_id, alias.as_deref())) == want;
         let mut seen = seen.borrow_mut();
         if seen.len() < 1 << 16 {
             seen.insert(bits.to_string(), m);

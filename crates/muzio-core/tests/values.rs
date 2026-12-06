@@ -27,5 +27,5 @@ fn struct_signal_splits_into_fields() {
         .into_iter()
         .map(|(n, b, _)| (n, muzio_core::value::format_radix(&b, Radix::Dec)))
         .collect();
-    assert_eq!(fields, [("tag", "7".to_string()), ("data", "115".to_string())]);
+    assert_eq!(fields, [("tag", "'d7".to_string()), ("data", "'d115".to_string())]);
 }

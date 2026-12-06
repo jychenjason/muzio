@@ -20,7 +20,7 @@ test("a large array asks for elements and adds the range", async () => {
   await until(() => st.tracks.length === 6 && idle(), "three more rows");
   eq(waveNames().slice(3), ["tb_top.big[4320]", "tb_top.big[4321]", "tb_top.big[4322]"], "rows");
   await setCursor(25);
-  await until(() => waveValues()[4] === "7e", `big[4321] at 25 (is ${waveValues()[4]})`);
+  await until(() => waveValues()[4] === "'h7e", `big[4321] at 25 (is ${waveValues()[4]})`);
 });
 
 test("cancelling the range dialog adds nothing", async () => {
