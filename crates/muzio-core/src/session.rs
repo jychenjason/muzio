@@ -143,14 +143,14 @@ impl TrackJob {
     /// Reads the Tracks of all its rows in one pass over the file; each comes with its place in
     /// the request it was made for.
     pub fn run(&self, ctl: &Control) -> std::result::Result<Vec<(usize, TrackData)>, Cancelled> {
-        // Reading is bound by decompression, so it is spread over a few threads: the rows are
-        // shared among groups, and when there are fewer rows than threads, the time of a window
-        // that covers much of the file is cut into parts too.
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
-        let groups = self.items.len().clamp(1, threads);
+        // Reading is bound by decompression, so it is spread over threads. A window that covers
+        // much of the file is cut into stretches of time, each read for all rows: the busiest row
+        // (a clock) is shared too, so the threads finish together. A narrow window lies in few
+        // sections of the file, so its rows are shared among threads instead.
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
         let end = self.items.iter().map(|i| i.sig.end).max().unwrap_or(0);
         let wide = self.view.t1.min(end).saturating_sub(self.view.t0) > end / 64;
-        let parts = if wide { (threads / groups).max(1) } else { 1 };
+        let (groups, parts) = if wide { (1, threads) } else { (self.items.len().clamp(1, threads), 1) };
         let chunk = self.items.len().div_ceil(groups).max(1);
         let groups: Vec<&[TrackItem]> = self.items.chunks(chunk).collect();
         let shares: Vec<std::sync::atomic::AtomicU64> = (0..groups.len() * parts).map(|_| Default::default()).collect();

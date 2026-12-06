@@ -114,11 +114,17 @@ fn read_part(
     dec: &dyn Fn() -> crate::wave::Decimator,
     hook: Hook,
 ) -> Result<Vec<Vec<crate::wave::Change>>, Stop> {
-    // One decimator per handle; a handle asked for twice is read once.
+    // One decimator per handle; a handle asked for twice is read once. Looked up by handle in a
+    // table, not a map: this runs for every value change.
     let mut slot: HashMap<usize, usize> = HashMap::new();
     for s in sigs {
         let n = slot.len();
         slot.entry(s.idx).or_insert(n);
+    }
+    let max = sigs.iter().map(|s| s.idx).max().unwrap_or(0);
+    let mut table = vec![u32::MAX; max + 1];
+    for (&h, &i) in &slot {
+        table[h] = i as u32;
     }
     let mut decs: Vec<_> = (0..slot.len()).map(|_| dec()).collect();
     let mut handles: Vec<(usize, usize)> = slot.iter().map(|(h, i)| (*i, *h)).collect();
@@ -132,9 +138,9 @@ fn read_part(
             aborted = true;
             return Err(());
         }
-        if let (fst_reader::FstSignalValue::String(b), Some(&i)) = (v, slot.get(&h.get_index())) {
-            if t <= to {
-                decs[i].change(t, b);
+        if let (fst_reader::FstSignalValue::String(b), Some(&i)) = (v, table.get(h.get_index())) {
+            if t <= to && i != u32::MAX {
+                decs[i as usize].change(t, b);
             }
         }
         Ok(())
@@ -556,3 +562,4 @@ mod tests {
         assert!(seen.iter().all(|d| (0.0..=1.0).contains(d)), "{seen:?}");
     }
 }
+

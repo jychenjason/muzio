@@ -32,6 +32,10 @@ fn main() {
     let got = job.unwrap().run(&Control::default()).unwrap();
     println!("{} signals, one batch job:      {:>7.2?}", got.len(), t.elapsed());
 
+    // EACH=1: also one job per signal, all at once (as the app once did).
+    if std::env::var("EACH").is_err() {
+        return;
+    }
     let t = Instant::now();
     let jobs: Vec<_> = ids
         .iter()
