@@ -46,7 +46,7 @@ cd app/src-tauri && cargo build --release      # → target/release/muzio
 - `muzio-<version>-linux-x86_64.tar.gz`: install for yourself, **without root**:
 
   ```sh
-  tar xzf muzio-0.8.0-linux-x86_64.tar.gz && cd muzio-0.8.0-linux-x86_64
+  tar xzf muzio-0.9.0-linux-x86_64.tar.gz && cd muzio-0.9.0-linux-x86_64
   ./install.sh                  # asks for the directory (Enter: ~/.local), shows where files go, asks to confirm
   ./install.sh ~/tools/muzio       # the directory given; still confirms
   ./install.sh -y [DIR]         # no questions (scripts): DIR, else ~/.local
@@ -58,7 +58,7 @@ cd app/src-tauri && cargo build --release      # → target/release/muzio
   system library is missing (WebKitGTK 4.1 and SQLite must be installed on the machine; on
   Ubuntu desktops they usually are).
 - `muzio_<version>_amd64.deb`: for the whole machine, with root:
-  `sudo apt install ./dist/muzio_0.8.0_amd64.deb`.
+  `sudo apt install ./dist/muzio_0.9.0_amd64.deb`.
 
 The app looks for the indexer in this order: `$MUZIO_INDEX`, `muzio-index` next to the `muzio`
 executable, then `build/indexer/muzio-index` of the source tree it was built from.

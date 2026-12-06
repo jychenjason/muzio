@@ -2040,7 +2040,7 @@ dependencies = [
 
 [[package]]
 name = "muzio"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "arboard",
  "muzio-core",
@@ -2053,7 +2053,7 @@ dependencies = [
 
 [[package]]
 name = "muzio-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "fst-reader",
  "rusqlite",
