@@ -154,3 +154,41 @@ test("a click below the last row still sets the Cursor", async () => {
   await until(() => Math.abs(st.cursor - 100) <= 2, `Cursor at 100 (${st.cursor})`);
   eq(body.scrollHeight <= body.clientHeight, true, "no scroll bar for a few rows");
 });
+
+test("a horizontal scroll bar under the waves, unless the whole file is in view", async () => {
+  await until(() => st.info && qa("#tree .node").length > 2, "loaded");
+  if (!st.tracks.length) await addPaths(["tb_top.clk"]);
+  const bar = q("#wave-hscroll"), thumb = q("#hscroll-thumb"), track = q("#hscroll-track");
+  const end = st.info.end_time;
+  q("#zoom-fit").click();
+  await sleep(0);
+  assert(bar.hidden, "hidden at Fit");
+  st.view = { t0: 0, t1: end / 4 }; viewChanged();
+  assert(!bar.hidden, "shown when zoomed in");
+  const tr = track.getBoundingClientRect(), th = () => thumb.getBoundingClientRect();
+  assert(Math.abs(th().width - tr.width / 4) < 2, `a quarter long: ${th().width} of ${tr.width}`);
+  assert(Math.abs(th().left - tr.left) < 1, "at the start");
+  assert(Math.abs(tr.left - q("#ruler").getBoundingClientRect().left) < 1, "under the time axis");
+  // Dragging the thumb to the end shows the end; the span stays.
+  let [x, y] = center(thumb);
+  mouse(thumb, "mousedown", x, y);
+  mouse(document, "mousemove", x + tr.width, y);
+  mouse(document, "mouseup", x + tr.width, y);
+  eq([st.view.t0, st.view.t1], [end - end / 4, end], "at the end, not past it");
+  assert(Math.abs(th().right - tr.right) < 1, "the thumb at the right");
+  // Half way back.
+  [x, y] = center(thumb);
+  mouse(thumb, "mousedown", x, y);
+  mouse(document, "mousemove", x - (tr.width - th().width) / 2, y);
+  mouse(document, "mouseup", x - (tr.width - th().width) / 2, y);
+  assert(Math.abs(st.view.t0 - (end * 3) / 8) < end / 100, `the middle: ${st.view.t0}`);
+  // A click beside the thumb: a page that way.
+  const t0 = st.view.t0;
+  mouse(track, "mousedown", tr.left + 2, y);
+  assert(Math.abs(st.view.t0 - Math.max(0, t0 - (end / 4) * 0.9)) < 1e-6, `a page back: ${st.view.t0}`);
+  track.dispatchEvent(new WheelEvent("wheel", { deltaY: 400, bubbles: true, cancelable: true }));
+  assert(st.view.t0 > t0 - end / 4, "the wheel moves it on");
+  q("#zoom-fit").click();
+  await sleep(0);
+  assert(bar.hidden, "hidden again at Fit");
+});

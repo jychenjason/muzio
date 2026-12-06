@@ -160,6 +160,7 @@ re-index).
 | remove rows | select, Delete |
 | move rows | drag them up or down within the names column (a line shows where they go); the selected rows go together. Dragged out of the column onto the source, a row goes to its declaration |
 | groups of rows | select rows, **G** (or right-click, **Group rows…**), name it: see below |
+| other times when zoomed in | the scroll bar under the waves (shown unless at **Fit**): drag its thumb, click beside it for a page, or turn the wheel on it; Shift+wheel on the waves |
 | struct fields | click the row's ▸ |
 | names for values (Alias) | right-click a row, **Alias…**: see below |
 | draw time readout | Ctrl+Shift+F |

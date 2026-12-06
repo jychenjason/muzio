@@ -944,6 +944,7 @@ function drawWaves() {
   $("perf").textContent = `draw ${mean.toFixed(1)} ms (worst ${Math.max(...perf).toFixed(1)}) over ${perf.length} frames, ${visibleRows().length} rows`;
 }
 function drawWavesNow() {
+  updateHScroll();
   const rows = visibleRows();
   const canvas = $("wave-canvas");
   // The canvas covers the visible part of the rows (it stays in view as they scroll); the rows
@@ -1143,6 +1144,60 @@ $("wave-canvas").addEventListener("wheel", (e) => {
     viewChanged();
   }
 }, { passive: false });
+// ---------- horizontal scroll bar ----------
+// Shown unless the whole file is in view (Fit). The thumb's place and length are the view's
+// within the file (or within the view, when it reaches past the end).
+const MIN_THUMB = 16;
+function hscrollGeom() {
+  const span = st.view.t1 - st.view.t0, total = Math.max(st.info?.end_time ?? 0, st.view.t1, 1);
+  const w = $("hscroll-track").clientWidth, tw = Math.min(w, Math.max(MIN_THUMB, (span / total) * w));
+  return { span, total, w, tw, room: Math.max(0, total - span) };
+}
+function updateHScroll() {
+  const fit = !st.info || (st.view.t0 <= 0 && st.view.t1 >= st.info.end_time);
+  $("wave-hscroll").hidden = fit;
+  if (fit) return;
+  const { tw, w, room } = hscrollGeom(), thumb = $("hscroll-thumb");
+  thumb.style.width = `${tw}px`;
+  thumb.style.left = `${room ? (Math.min(st.view.t0, room) / room) * (w - tw) : 0}px`;
+}
+/// Shows the view from `t0`, the span unchanged, kept within the file.
+function scrollViewTo(t0) {
+  const { span, room } = hscrollGeom();
+  st.view.t0 = Math.max(0, Math.min(room, t0));
+  st.view.t1 = st.view.t0 + span;
+  viewChanged();
+}
+let hscrollDrag = null; // {x0, t0}
+$("hscroll-thumb").addEventListener("mousedown", (e) => {
+  if (e.button !== 0) return;
+  e.preventDefault(); e.stopPropagation();
+  hscrollDrag = { x0: e.clientX, t0: st.view.t0 };
+  e.currentTarget.classList.add("dragging");
+});
+document.addEventListener("mousemove", (e) => {
+  if (!hscrollDrag) return;
+  const { w, tw, room } = hscrollGeom();
+  scrollViewTo(hscrollDrag.t0 + ((e.clientX - hscrollDrag.x0) / Math.max(1, w - tw)) * room);
+});
+document.addEventListener("mouseup", () => {
+  if (!hscrollDrag) return;
+  hscrollDrag = null;
+  $("hscroll-thumb").classList.remove("dragging");
+});
+// A click beside the thumb moves the view a page that way.
+$("hscroll-track").addEventListener("mousedown", (e) => {
+  if (e.button !== 0 || e.target !== e.currentTarget) return;
+  const before = e.clientX < $("hscroll-thumb").getBoundingClientRect().left;
+  const { span } = hscrollGeom();
+  scrollViewTo(st.view.t0 + (before ? -span : span) * 0.9);
+});
+$("wave-hscroll").addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const { span } = hscrollGeom();
+  scrollViewTo(st.view.t0 + ((e.deltaY || e.deltaX) / 400) * span);
+}, { passive: false });
+
 $("zoom-in").onclick = () => zoom(0.5);
 $("zoom-out").onclick = () => zoom(2);
 $("zoom-fit").onclick = () => { st.view = { t0: 0, t1: Math.max(1, st.info?.end_time ?? 1) }; viewChanged(); };
