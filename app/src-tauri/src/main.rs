@@ -675,7 +675,8 @@ fn alias_write_file(path: String, names: Vec<(u64, String)>) -> CmdResult<()> {
 
 /// Puts `text` on the system clipboard.
 #[tauri::command]
-fn copy_text(app: State<App>, text: String) -> CmdResult<()> {
+// Async: off the main thread, so a slow clipboard (an X server under load) holds nothing up.
+async fn copy_text(app: State<'_, App>, text: String) -> CmdResult<()> {
     let mut c = app.clipboard.lock().unwrap();
     if c.is_none() {
         *c = Some(arboard::Clipboard::new().map_err(err)?);

@@ -37,6 +37,8 @@ test("a thousand rows: only those in view are made, and scrolling brings the oth
   q("#range-input").value = "0:999";
   dlg.close("ok");
   await until(() => st.tracks.length === 1006 && idle(), "a thousand more rows", 30000);
+  // Adding ends with a last render and its status: a row element held across it would be gone.
+  await until(() => /Added 1000 signals/.test(q("#status-msg").textContent), `added (${q("#status-msg").textContent})`, 30000);
   const made = qa("#wave-names .row").length;
   assert(made < 200, `${made} row elements for ${st.tracks.length} rows`);
   eq(qa("#wave-values .row").length, made, "as many values");
@@ -45,6 +47,8 @@ test("a thousand rows: only those in view are made, and scrolling brings the oth
   body.scrollTop = body.scrollHeight;
   body.dispatchEvent(new Event("scroll"));
   const last = await until(() => qa("#wave-names .row").find((e) => e.textContent.trim() === "tb_top.big[999]"), "the last row made");
+  await sleep(50);
+  assert(last.isConnected, "the row element is still the one shown");
   const r = last.getBoundingClientRect(), b = body.getBoundingClientRect();
   assert(r.top >= b.top && r.bottom <= b.bottom + 1, `the last row in view (${r.top}..${r.bottom} in ${b.top}..${b.bottom})`);
   // Its value sits beside it, and its menu is its own.
