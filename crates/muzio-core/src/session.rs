@@ -390,8 +390,7 @@ impl Session {
         for (id, bits) in ids.into_iter().zip(values) {
             let g = self.db.signal(id).unwrap();
             if let Some(bits) = bits {
-                // Parameters read as numbers, whatever the radix.
-                let r = if g.kind == "parameter" { Radix::Dec } else { radix };
+                let r = radix;
                 let alias = if g.kind == "parameter" { None } else { self.aliases.get(&id).cloned() };
                 out.push(Annotation { signal: id, name: g.name.clone(), text: value::format_as(&bits, r, &self.db, g.type_id, alias.as_deref()) });
             }

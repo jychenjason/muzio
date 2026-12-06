@@ -55,6 +55,23 @@ fn an_instance_shown_where_it_is_instantiated() {
 }
 
 #[test]
+fn a_parameters_value_follows_the_radix() {
+    let mut s = session();
+    let dut = s.db.scope_by_path("tb_top.u_dut").unwrap().id;
+    // `localparam int N = 2;` in dut.
+    let n = |s: &mut Session, r: Radix| s.annotations(dut, 0, r).into_iter().find(|a| a.name == "N").map(|a| a.text).unwrap();
+    let all: Vec<String> = [Radix::Hex, Radix::Dec, Radix::Bin, Radix::Signed].into_iter().map(|r| n(&mut s, r)).collect();
+    eq_radixes(&all);
+}
+
+fn eq_radixes(all: &[String]) {
+    assert_eq!(all[0], "00000002", "hex");
+    assert_eq!(all[1], "2", "dec");
+    assert_eq!(all[2], format!("{:032b}", 2), "bin");
+    assert_eq!(all[3], "2", "signed");
+}
+
+#[test]
 fn annotations_show_values_at_cursor() {
     let mut s = session();
     let dut = s.db.scope_by_path("tb_top.u_dut").unwrap().id;
@@ -66,7 +83,8 @@ fn annotations_show_values_at_cursor() {
     assert_eq!(at(&mut s, 0, "rst_n").as_deref(), Some("0"));
     assert_eq!(at(&mut s, 20, "rst_n").as_deref(), Some("1"));
     assert!(at(&mut s, 0, "chain[0]").is_some());
-    assert_eq!(at(&mut s, 0, "N").as_deref(), Some("2"));
+    // A parameter in the radix asked for, as any value (an int: 32 bits).
+    assert_eq!(at(&mut s, 0, "N").as_deref(), Some("00000002"));
 }
 
 #[test]
