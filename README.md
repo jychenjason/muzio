@@ -146,7 +146,11 @@ re-index).
 | jump to the declaration | drag a row onto the source, or double-click it |
 | Cursor | click; with **Snap to changes** on, a click on a signal's row puts it on that signal's nearest change in view |
 | zoom to a span | drag across the waves (left button); the Cursor stays |
-| Marker | Shift-click |
+| Marker | **M** (at the Cursor) or Shift-click; named M1, M2… in time order on the ruler, with the time between neighbours; the readout gives the Cursor's time from the nearest |
+| remove Markers | right-click the ruler: one near the pointer, or all |
+| copy | Ctrl+C: the selected rows as `path = value` at the Cursor; a row's right-click menu copies its value or name, the ruler's the Cursor time |
+| find a row | type part of its path, or `*` `?` wildcards, in **find row**: Enter for the next, Shift+Enter the previous |
+| undo | Ctrl+Z or **↶** (adding and removing rows, Marker changes); redo Ctrl+Y, Ctrl+Shift+Z or **↷** |
 | zoom | Ctrl + wheel, **+** / **−**, **Fit** |
 | pan | Shift + wheel |
 | previous / next change | ← / →, or **◀ edge** / **edge ▶** |

@@ -19,6 +19,8 @@ struct App {
     /// job (and its id and control).
     tracks: Mutex<std::collections::HashMap<String, (u64, Arc<Control>)>>,
     next_search: AtomicU64,
+    /// Kept open: on X11 the program that copied serves the text to those who paste.
+    clipboard: Mutex<Option<arboard::Clipboard>>,
 }
 
 impl App {
@@ -614,6 +616,16 @@ fn active_driver(app: State<App>, signal: i64, time: u64, radix: Radix) -> CmdRe
     })
 }
 
+/// Puts `text` on the system clipboard.
+#[tauri::command]
+fn copy_text(app: State<App>, text: String) -> CmdResult<()> {
+    let mut c = app.clipboard.lock().unwrap();
+    if c.is_none() {
+        *c = Some(arboard::Clipboard::new().map_err(err)?);
+    }
+    c.as_mut().unwrap().set_text(text).map_err(err)
+}
+
 /// A scope found by name, or an Instance of a Module.
 #[derive(Serialize)]
 struct ScopeHit {
@@ -1019,6 +1031,7 @@ fn main() {
             startup_args,
             find_names,
             active_driver,
+            copy_text,
             instances_of,
             module_names,
             open_design,

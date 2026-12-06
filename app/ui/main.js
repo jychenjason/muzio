@@ -677,6 +677,8 @@ setInterval(async () => {
 
 /// Adds a row for each of `ids` (an unpacked array adds its elements) and reads them together.
 async function addSignals(ids, { fetch = true } = {}) {
+  // A Session being restored is not an edit to undo.
+  if (fetch && ids.length) remember();
   const added = [];
   const push = async (id) => {
     const row = await call("signal_row", { signal: id });
@@ -930,7 +932,8 @@ function drawWavesNow() {
   ctx.strokeStyle = color("--cursor");
   vline(ctx, xOf(st.cursor, w), viewH, top);
   drawRuler();
-  const delta = st.markers.length ? `   Δ(marker) ${fmtTime(Math.abs(st.cursor - st.markers[st.markers.length - 1]))}` : "";
+  const near = nearestMarker(st.cursor);
+  const delta = near ? `   Cursor − M${near.i + 1} = ${signedTime(st.cursor - near.t)}` : "";
   $("cursor-info").textContent = `Cursor ${fmtTime(st.cursor)}${delta}   view ${fmtTime(st.view.t0)}–${fmtTime(st.view.t1)}`;
 }
 function vline(ctx, x, h, y = 0) { ctx.beginPath(); ctx.moveTo(x + 0.5, y); ctx.lineTo(x + 0.5, y + h); ctx.stroke(); }
@@ -946,6 +949,25 @@ function drawRuler() {
     ctx.beginPath(); ctx.moveTo(x + 0.5, 14); ctx.lineTo(x + 0.5, 22); ctx.stroke();
     ctx.fillText(fmtTime(t), x + 2, 2);
   }
+  // Markers, M1 M2… in time order, with the time between neighbours when it fits.
+  const css = getComputedStyle(document.documentElement);
+  const mc = css.getPropertyValue("--marker").trim(), bg = css.getPropertyValue("--panel").trim() || "#20242b";
+  const label = (txt, x, color) => {
+    const tw = ctx.measureText(txt).width;
+    ctx.fillStyle = bg; ctx.fillRect(x - 1, 1, tw + 3, 12);
+    ctx.fillStyle = color; ctx.fillText(txt, x, 2);
+  };
+  st.markers.forEach((m, i) => {
+    const x = xOf(m, w);
+    if (i > 0) {
+      const xp = xOf(st.markers[i - 1], w), txt = `Δ ${fmtTime(m - st.markers[i - 1])}`;
+      const tw = ctx.measureText(txt).width;
+      if (x - xp > tw + 40) label(txt, (xp + x - tw) / 2, mc);
+    }
+    if (x < -20 || x > w + 2) return;
+    ctx.strokeStyle = mc; vline(ctx, x, 22);
+    label(`M${i + 1}`, x + 2, mc);
+  });
   ctx.strokeStyle = "#ffd34f";
   vline(ctx, xOf(st.cursor, w), 22);
 }
@@ -995,7 +1017,7 @@ $("wave-canvas").addEventListener("mousedown", (e) => {
   if (e.button !== 0) return;
   const c = e.currentTarget, w = c.clientWidth;
   const t = tOf(e.offsetX, w);
-  if (e.shiftKey) { st.markers.push(Math.round(t)); drawWaves(); return; }
+  if (e.shiftKey) { addMarker(t); return; }
   const row = Math.floor((e.offsetY + $("wave-body").scrollTop) / ROW_H);
   const r = visibleRows()[row];
   zoomDrag = { x0: e.clientX, t0: t, cursor0: st.cursor, rect: c.getBoundingClientRect(), started: false };
@@ -1104,15 +1126,148 @@ $("value-search").addEventListener("keydown", (e) => {
   startSearch({ kind: "value", text: q, radix: st.radix }, q);
 });
 function removeSelected() {
+  if (!st.selectedRows.size) return;
+  remember();
   for (const [i, t] of st.tracks.entries()) if (st.selectedRows.has(i) && t.loading) invoke("cancel_track", { key: t.key });
   st.tracks = st.tracks.filter((_, i) => !st.selectedRows.has(i));
   st.selectedRows.clear();
   renderWaveRows();
 }
 $("btn-remove").onclick = removeSelected;
+
+// ---------- Markers ----------
+function addMarker(t) {
+  t = Math.round(t);
+  if (st.markers.includes(t)) return;
+  remember();
+  st.markers.push(t);
+  st.markers.sort((a, b) => a - b);
+  drawWaves();
+  status(`Marker M${st.markers.indexOf(t) + 1} at ${fmtTime(t)}`, false);
+}
+function removeMarker(t) {
+  remember();
+  st.markers = st.markers.filter((m) => m !== t);
+  drawWaves();
+}
+function clearMarkers() {
+  if (!st.markers.length) return;
+  remember();
+  st.markers = [];
+  drawWaves();
+}
+/// The Marker nearest to `t`, with its place (M1 is 0), within `px` pixels when given.
+function nearestMarker(t, px) {
+  let best = null;
+  st.markers.forEach((m, i) => { if (!best || Math.abs(m - t) < Math.abs(best.t - t)) best = { t: m, i }; });
+  if (best && px != null) {
+    const w = $("ruler").clientWidth || 1;
+    if (Math.abs(xOf(best.t, w) - xOf(t, w)) > px) return null;
+  }
+  return best;
+}
+const signedTime = (d) => (d < 0 ? "−" : "+") + fmtTime(Math.abs(d));
+$("ruler").addEventListener("contextmenu", (e) => {
+  const t = tOf(e.offsetX, e.currentTarget.clientWidth);
+  const near = nearestMarker(t, 6);
+  const items = [["Add Marker at the Cursor", "M", () => addMarker(st.cursor)]];
+  if (near) items.push([`Remove M${near.i + 1} (${fmtTime(near.t)})`, "", () => removeMarker(near.t)]);
+  if (st.markers.length) items.push(["Remove all Markers", "", clearMarkers]);
+  items.push(["Copy Cursor time", "", () => copyText(fmtTime(st.cursor), "Cursor time")]);
+  showMenu(e, items);
+});
+
+// ---------- copy ----------
+/// Puts `text` on the system clipboard (through the app: the webview refuses a copy that does not
+/// come from a user gesture; the webview's own ways when the app cannot).
+async function copyText(text, what) {
+  let ok = false;
+  try { await invoke("copy_text", { text }); ok = true; } catch {}
+  if (!ok) try { await navigator.clipboard.writeText(text); ok = true; } catch {}
+  if (!ok) {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    try { ok = document.execCommand("copy"); } catch {}
+    ta.remove();
+  }
+  const shown = text.length > 80 ? `${text.slice(0, 80)}…` : text;
+  if (ok) status(`Copied ${what}: ${shown.replace(/\n/g, "  ")}`); else status(`Could not copy the ${what}`);
+}
+/// The selected rows as `path = value` lines, at the Cursor.
+function copyRows() {
+  const ts = st.tracks.filter((_, i) => st.selectedRows.has(i));
+  if (!ts.length) return;
+  copyText(ts.map((t) => `${t.row.path} = ${t.value ?? ""}`).join("\n"), ts.length > 1 ? `${ts.length} rows at ${fmtTime(st.cursor)}` : `at ${fmtTime(st.cursor)}`);
+}
+
+// ---------- find a row ----------
+function findRow(back = false) {
+  const test = nameTest($("row-find").value);
+  const hits = [...st.tracks.keys()].filter((i) => test(st.tracks[i].row.path));
+  if (!hits.length) { status(`No row matches "${$("row-find").value}"`, false); return; }
+  // The next (previous) match after the selected row, wrapping around.
+  const cur = st.selectedRows.size ? Math.max(...st.selectedRows) : back ? Infinity : -1;
+  const ti = back ? (hits.findLast((i) => i < cur) ?? hits.at(-1)) : (hits.find((i) => i > cur) ?? hits[0]);
+  st.selectedRows = new Set([ti]);
+  selectSignal(st.tracks[ti].row.id, "wave");
+  renderWaveRows();
+  const y = visibleRows().findIndex((r) => r.ti === ti && !r.field) * ROW_H, body = $("wave-body");
+  if (y < body.scrollTop || y + ROW_H > body.scrollTop + body.clientHeight) body.scrollTop = y - body.clientHeight / 2;
+  status(`Row ${hits.indexOf(ti) + 1} of ${hits.length}: ${st.tracks[ti].row.path}`, false);
+}
+$("row-find").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") findRow(e.shiftKey);
+  if (e.key === "Escape") e.target.value = "";
+});
+
+// ---------- undo ----------
+// Adding and removing rows and Marker changes can be undone. A step keeps the rows (the same
+// objects, with what they had read) and the Markers before the change.
+const undoStack = [], redoStack = [];
+const UNDO_MAX = 100;
+const snapshot = () => ({ tracks: st.tracks.slice(), markers: st.markers.slice() });
+function remember() {
+  undoStack.push(snapshot());
+  if (undoStack.length > UNDO_MAX) undoStack.shift();
+  redoStack.length = 0;
+  undoButtons();
+}
+async function restoreStep(from, to, what) {
+  const s = from.pop();
+  if (!s) { status(`Nothing to ${what}`, false); return; }
+  to.push(snapshot());
+  const had = new Set(st.tracks);
+  for (const t of st.tracks) if (!s.tracks.includes(t) && t.loading) invoke("cancel_track", { key: t.key });
+  st.tracks = s.tracks;
+  st.markers = s.markers;
+  // Rows brought back: selected, and read again for the current view and radix.
+  const back = st.tracks.filter((t) => !had.has(t));
+  for (const t of back) t.loading = { id: null, progress: 0 };
+  st.selectedRows = new Set(back.map((t) => st.tracks.indexOf(t)));
+  undoButtons();
+  renderWaveRows();
+  if (back.length) { await fetchTracks(back); await refreshValues(); renderWaveRows(); }
+  status(`${what[0].toUpperCase() + what.slice(1)}: ${st.tracks.length} rows, ${st.markers.length} Markers`, false);
+}
+const undo = () => restoreStep(undoStack, redoStack, "undo");
+const redo = () => restoreStep(redoStack, undoStack, "redo");
+function undoButtons() { $("btn-undo").disabled = !undoStack.length; $("btn-redo").disabled = !redoStack.length; }
+undoButtons();
+$("btn-undo").onclick = undo;
+$("btn-redo").onclick = redo;
+document.addEventListener("keydown", (e) => {
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || !e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+  else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); redo(); }
+  // Ctrl+C on selected rows, unless text is selected (the source's).
+  else if (k === "c" && !e.shiftKey && st.selectedRows.size && !window.getSelection()?.toString()) { e.preventDefault(); copyRows(); }
+});
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT") return;
   if (e.key === "Delete") removeSelected();
+  if ((e.key === "m" || e.key === "M") && !e.ctrlKey && !e.altKey) addMarker(st.cursor);
   if (e.key === "ArrowRight") $("edge-next").click();
   if (e.key === "ArrowLeft") $("edge-prev").click();
 });
@@ -1299,6 +1454,16 @@ function contextMenu(e, signalId, fromWave) {
     ["Active Driver", "A", () => activeDriver(signalId)],
     fromWave ? ["Go to declaration", "dbl-click", () => jumpToSignal(signalId)] : ["Add to waveform", "dbl-click", () => addSignal(signalId)],
   ];
+  if (fromWave) {
+    const t = st.tracks.find((x) => x.row.id === signalId);
+    items.push(["Copy value", "", () => copyText(t?.value ?? "", "value")], ["Copy name", "", () => copyText(t?.row.path ?? "", "name")],
+      ["Copy name = value", "Ctrl+C", () => copyRows()]);
+  }
+  showMenu(e, items);
+}
+/// A menu of `[label, key, action]` at the pointer.
+function showMenu(e, items) {
+  e.preventDefault();
   const m = $("ctx-menu");
   m.innerHTML = "";
   for (const [label, key, fn] of items) {
@@ -1406,7 +1571,8 @@ $("open-dialog").addEventListener("close", async () => {
   const f = $("open-dialog").querySelector("form");
   const v = (n) => f[n].value.trim() || null;
   st.lastReq = { cwd: v("cwd") ?? ".", filelist: v("filelist"), top: v("top"), wave: v("wave"), rules: [] };
-  st.tracks = []; st.selectedRows.clear();
+  st.tracks = []; st.selectedRows.clear(); st.markers = [];
+  undoStack.length = redoStack.length = 0;
   await openDesign(st.lastReq);
 });
 $("btn-reindex").onclick = async () => { status("Re-indexing…"); st.info = await call("reindex"); afterOpen(st.lastReq); };
@@ -1456,7 +1622,7 @@ async function restoreSession(ui) {
   $("radix").value = st.radix;
   for (const k of ["cursor", "selection", "scope"]) if (ui.sync && k in ui.sync) { st.sync[k] = ui.sync[k]; $(`sync-${k}`).checked = ui.sync[k]; }
   if (ui.view) st.view = ui.view;
-  st.markers = ui.markers ?? [];
+  st.markers = (ui.markers ?? []).slice().sort((a, b) => a - b);
   st.cursor = ui.cursor ?? 0;
   const missing = [];
   for (const s of ui.signals ?? []) {
