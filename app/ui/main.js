@@ -261,6 +261,7 @@ async function showSource(scopeId, line, atInstantiation = false) {
   if (changed) {
     st.names = new Map();
     st.insts = new Map();
+    st.macroUses = new Map();
     await collectNames(src.instance);
   }
   await refreshAnnotations(false);
@@ -277,6 +278,13 @@ async function collectNames(scopeId) {
     else if (["module", "interface", "program"].includes(s.kind)) {
       if (!st.insts.has(s.name)) st.insts.set(s.name, []);
       st.insts.get(s.name).push(s);
+      // Made by a macro: its line can show the expansion.
+      if (s.macro_use) {
+        const m = s.macro_use;
+        if (!st.macroUses.has(m.line)) st.macroUses.set(m.line, []);
+        // One statement may make several Instances: its text once.
+        if (!st.macroUses.get(m.line).some((u) => u.text === m.text)) st.macroUses.get(m.line).push({ ...m, path: s.path });
+      }
     }
   }
 }
@@ -288,6 +296,35 @@ async function refreshAnnotations(render = true) {
   const list = await call("annotations", { scope: st.source.instance, time: Math.round(st.cursor), radix: st.radix });
   for (const a of list) st.ann.set(a.name, a.text);
   if (render) renderSource(true);
+}
+
+// Lines whose macro expansion is shown, by file and line: they stay open while the file is.
+st.macroOpen = new Set();
+const macroKey = (line) => `${st.source?.file}:${line}`;
+/// The expansion of a macro use, as lines under it: highlighted, with values, its names links.
+function expansionBlock(u) {
+  const box = document.createElement("div");
+  box.className = "mexp-box";
+  box.dataset.macro = u.macro;
+  const head = document.createElement("div");
+  head.className = "mexp head";
+  head.innerHTML = `<span class="no"></span><span>\`${esc(u.macro)} expands to:</span>`;
+  box.appendChild(head);
+  let inBlock = false;
+  for (const line of u.text.split("\n")) {
+    const r = highlight(line, inBlock);
+    inBlock = r.inBlock;
+    const el = document.createElement("div");
+    el.className = "mexp";
+    el.innerHTML = `<span class="no"></span><span>${r.html}</span>`;
+    box.appendChild(el);
+  }
+  return box;
+}
+function toggleMacro(line) {
+  const k = macroKey(line);
+  st.macroOpen.has(k) ? st.macroOpen.delete(k) : st.macroOpen.add(k);
+  renderSource(true);
 }
 
 function renderSource(keepScroll) {
@@ -304,8 +341,13 @@ function renderSource(keepScroll) {
     el.dataset.line = i + 1;
     const r = highlight(line, inBlock);
     inBlock = r.inBlock;
-    el.innerHTML = `<span class="no">${i + 1}</span><span>${r.html}</span>`;
+    // A macro that makes Instances: ＋ shows what it expands to, under the line.
+    const uses = st.macroUses?.get(i + 1);
+    const open = uses && st.macroOpen.has(macroKey(i + 1));
+    const mx = uses ? `<span class="mx" data-mline="${i + 1}" title="${open ? "Hide" : "Show"} the expansion of \`${esc(uses[0].macro)}">${open ? "−" : "+"}</span>` : "";
+    el.innerHTML = `<span class="no">${mx}${i + 1}</span><span>${r.html}</span>`;
     frag.appendChild(el);
+    if (open) for (const u of uses) frag.appendChild(expansionBlock(u));
   });
   box.appendChild(frag);
   if (keepScroll) box.scrollTop = top;
@@ -375,6 +417,7 @@ $("source").addEventListener("mousedown", (e) => {
 });
 $("source").addEventListener("click", (e) => {
   const d = e.target.dataset ?? {};
+  if (d.mline) return toggleMacro(Number(d.mline));
   if (d.signal) selectSignal(Number(d.signal), "rtl");
 });
 
@@ -713,6 +756,8 @@ async function addSignals(ids, { fetch = true } = {}) {
     added.push(t);
   };
   for (const row of await rowsOf(ids)) await push(row);
+  // Rows added while Messages is up: show them.
+  if (added.length && messagesShown()) showTab("wave");
   renderWaveRows();
   if (!fetch || !added.length) return added;
   await fetchTracks(added);

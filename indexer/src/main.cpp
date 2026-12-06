@@ -28,6 +28,8 @@
 #include "slang/ast/types/AllTypes.h"
 #include "slang/diagnostics/DiagnosticEngine.h"
 #include "slang/driver/Driver.h"
+#include "slang/syntax/AllSyntax.h"
+#include "slang/syntax/SyntaxPrinter.h"
 #include "slang/text/SourceManager.h"
 
 using namespace slang;
@@ -225,9 +227,34 @@ private:
              l.col, target});
     }
 
+    // An Instance made by a macro: where the macro is used (not inside its definition), and the
+    // instantiation as expanded.
+    void addMacroExpansion(int64_t id, const InstanceSymbol& inst) {
+        auto use = sm.getFullyExpandedLoc(inst.location);
+        auto l = loc(use);
+        db.insert("UPDATE scopes SET file=?, line=?, col=? WHERE id=?", {l.file, l.line, l.col, id});
+        // The outermost macro: step out of nested expansions.
+        auto at = inst.location;
+        std::string macro;
+        while (sm.isMacroLoc(at)) {
+            if (!sm.isMacroArgLoc(at))
+                macro = std::string(sm.getMacroName(at));
+            at = sm.getExpansionLoc(at);
+        }
+        auto syntax = inst.getSyntax();
+        if (!syntax)
+            return;
+        // The whole statement: the Module, its parameters and this Instance (with the others it lists).
+        auto node = syntax->parent ? syntax->parent : syntax;
+        auto text = slang::syntax::SyntaxPrinter(sm).setIncludeAllLocations(true).setIncludeComments(false).print(*node).str();
+        db.insert("INSERT INTO macro_expansions(scope_id,macro,text) VALUES(?,?,?)", {id, Db::Val(macro), Db::Val(text)});
+    }
+
     void visitInstance(const InstanceSymbol& inst, int64_t parent) {
         auto& def = inst.getDefinition();
         int64_t id = addScope(parent, inst, kindOf(def), &def);
+        if (sm.isMacroLoc(inst.location))
+            addMacroExpansion(id, inst);
         int unnamed = 0;
         visitMembers(inst.body, id, &inst.body, hierPath(inst), unnamed);
     }

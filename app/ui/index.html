@@ -58,11 +58,12 @@
       </div>
     </section>
   </main>
-  <section id="wave-pane">
+  <!-- Messages first: what opening the design found; adding signals brings the waveform up. -->
+  <section id="wave-pane" class="messages">
     <div class="splitter row" data-var="--wave-h" data-dir="-1" title="Drag to resize; double-click to reset"></div>
     <div id="bottom-tabs">
-      <button type="button" class="tab active" data-tab="wave">Waveform</button>
-      <button type="button" class="tab" data-tab="messages">Messages <span id="msg-unread"></span></button>
+      <button type="button" class="tab" data-tab="wave">Waveform</button>
+      <button type="button" class="tab active" data-tab="messages">Messages <span id="msg-unread"></span></button>
     </div>
     <div id="msg-view">
       <div id="msg-toolbar"><button id="msg-clear" title="Remove all messages">Clear</button>

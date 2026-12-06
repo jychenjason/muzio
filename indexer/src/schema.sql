@@ -45,6 +45,9 @@ CREATE TABLE signals (
 );
 -- The value of a parameter that is a known integer (decimal).
 CREATE TABLE param_values (signal_id INTEGER PRIMARY KEY REFERENCES signals(id), value TEXT NOT NULL);
+-- An Instance made by a macro: the outermost macro used, and its instantiation as expanded. The
+-- scope's file/line are where the macro is used.
+CREATE TABLE macro_expansions (scope_id INTEGER PRIMARY KEY REFERENCES scopes(id), macro TEXT NOT NULL, text TEXT NOT NULL);
 CREATE TABLE diagnostics (
   severity TEXT NOT NULL, message TEXT NOT NULL,
   file INTEGER REFERENCES files(id), line INTEGER, col INTEGER

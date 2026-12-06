@@ -106,6 +106,10 @@ re-index).
   source shows its parent's Module at the line where it is instantiated, with the parent's
   values. Double-click its name there for its own Module. A Top and a generate block show their
   own source.
+- **Instances made by a macro** (`` `U3D_DUT(a, clk_a, …) `` expanding to an instantiation) are
+  shown at the line where the macro is used, not inside its definition. A **+** beside that line
+  number shows, under it, what the macro expands to, with the arguments put in (its names are
+  links and show values, as in the source); **−** folds it again.
 - **Find in the design**: the box in the Hierarchy title, Enter. It finds Instances, generate
   blocks, packages and Signals of the whole design by name: plain text anywhere in the name, `*`
   and `?` for the whole name, and with a dot the path (`u_dut.r*`). The results are listed in
@@ -121,7 +125,7 @@ re-index).
   double-click goes to the definition of the Instance's Module (into the Instance; a generate
   loop's several are listed and the first is opened).
 
-**Messages**
+**Messages** (the tab shown at start; adding signals brings up the waveform)
 - The bottom pane's second tab, next to **Waveform**: the status line's messages, errors, and the
   lists the commands above produce, with the time of each. Click an entry's line to go there.
   The tab shows how many results and warnings came while it was hidden. **status messages** off

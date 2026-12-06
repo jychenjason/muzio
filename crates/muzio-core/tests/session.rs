@@ -145,3 +145,27 @@ fn edge_and_value_search() {
     let end = s.end_time();
     assert_eq!(s.find_value(state, end, "load", Radix::Hex), Some(load));
 }
+
+#[test]
+fn an_instance_made_by_a_macro_is_at_the_macros_use_with_its_expansion() {
+    let s = Session::open(common::golden_db("macro"), Some(&common::golden_wave("macro", "fst")), vec![]).unwrap();
+    let tb = s.db.scope_by_path("tb_top").unwrap().id;
+    let kids = s.children(tb).unwrap();
+    let node = |name: &str| kids.scopes.iter().find(|n| n.name == name).unwrap();
+    // `MK_LEAF(a, clk, 1'b1, 4) on line 26: there, not inside the macro's definition.
+    let a = node("u_leaf_a").macro_use.as_ref().expect("made by a macro");
+    assert_eq!((a.line, a.expansion.macro_name.as_str()), (26, "MK_LEAF"));
+    assert_eq!(
+        a.expansion.text,
+        "leaf #(\n  .W(4)\n) u_leaf_a (\n  .clk(clk),\n  .en(1'b1),\n  .d(a_d),\n  .q(a_q)\n);",
+        "arguments put in, P``_d pasted, the shared indent and line-end spaces gone"
+    );
+    assert_eq!(node("u_leaf_b").macro_use.as_ref().unwrap().line, 27);
+    assert!(node("u_plain").macro_use.is_none(), "an Instance written out has none");
+    // Where it is instantiated: the macro's line.
+    let src = s.instantiation_source(s.db.scope_by_path("tb_top.u_leaf_b").unwrap().id).unwrap();
+    assert_eq!(src.line, Some(27));
+    // Its signals are bound as any other Instance's.
+    let q = s.db.signal_by_path("tb_top.u_leaf_a.q").unwrap().id;
+    assert!(s.binding.wave_path(q).is_some());
+}

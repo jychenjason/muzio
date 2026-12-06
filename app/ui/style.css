@@ -42,6 +42,13 @@ main { display: grid; grid-template-columns: var(--left-w) minmax(0, 1fr); min-h
 #source { padding: 4px 0; }
 .ln { display: flex; white-space: pre; }
 .ln .no { color: var(--dim); width: 48px; text-align: right; padding-right: 10px; flex: none; user-select: none; }
+/* A macro use that makes Instances: + / − beside the line number shows its expansion below. */
+.ln .no .mx { float: left; width: 1.2em; text-align: center; color: var(--accent); cursor: pointer; font-weight: bold; border-radius: 3px; }
+.ln .no .mx:hover { background: var(--sel); }
+.mexp-box { background: #1f2a36; border-left: 3px solid var(--accent); margin: 1px 0 3px; }
+.mexp { display: flex; white-space: pre; }
+.mexp .no { width: 3.7em; padding-right: 10px; flex: none; }
+.mexp.head { color: var(--dim); font-style: italic; }
 .ln.hl { background: #3a3420; }
 .kw { color: var(--kw); } .cm { color: var(--cm); } .num { color: var(--num); }
 .sig { cursor: grab; border-radius: 2px; }

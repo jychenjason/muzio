@@ -16,6 +16,25 @@ pub struct Loc {
     pub col: u32,
 }
 
+/// An Instance made by a macro: the (outermost) macro used and the instantiation it expands to.
+#[derive(Debug, Clone, Serialize)]
+pub struct MacroExpansion {
+    #[serde(rename = "macro")]
+    pub macro_name: String,
+    pub text: String,
+}
+
+/// Expanded text as printed: without the blank lines around it, the spaces at line ends, and the
+/// indentation all its lines share.
+fn tidy_expansion(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    let first = lines.iter().position(|l| !l.is_empty()).unwrap_or(lines.len());
+    let last = lines.iter().rposition(|l| !l.is_empty()).map_or(first, |i| i + 1);
+    let body = &lines[first..last];
+    let indent = body.iter().filter(|l| !l.is_empty()).map(|l| l.len() - l.trim_start().len()).min().unwrap_or(0);
+    body.iter().map(|l| l.get(indent..).unwrap_or("")).collect::<Vec<_>>().join("\n")
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Scope {
     pub id: ScopeId,
@@ -137,6 +156,8 @@ pub struct DesignDb {
     param_values: HashMap<SignalId, u64>,
     /// Paths of the packages.
     packages: Vec<String>,
+    /// Instances made by a macro: the macro and the instantiation as expanded.
+    macro_expansions: HashMap<ScopeId, MacroExpansion>,
     /// Elements of lazy arrays made so far. They are never removed, so references to them live as
     /// long as the database (they are leaked: few are ever made).
     made: std::sync::Mutex<HashMap<SignalId, &'static Signal>>,
@@ -323,8 +344,18 @@ impl DesignDb {
             }
         }
 
+        // Nor one written before macro expansions were.
+        let mut macro_expansions = HashMap::new();
+        if let Ok(mut q) = c.prepare("SELECT scope_id, macro, text FROM macro_expansions") {
+            for r in q.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
+                let (id, macro_name, text) = r?;
+                macro_expansions.insert(id, MacroExpansion { macro_name, text: tidy_expansion(&text) });
+            }
+        }
+
         let packages = scopes.values().filter(|s| s.kind == "package").map(|s| s.path.clone()).collect();
         Ok(Self {
+            macro_expansions,
             lazy,
             param_values,
             packages,
@@ -403,6 +434,10 @@ impl DesignDb {
     /// Paths of the packages.
     pub fn package_paths(&self) -> &[String] {
         &self.packages
+    }
+    /// How an Instance made by a macro reads expanded.
+    pub fn macro_expansion(&self, id: ScopeId) -> Option<&MacroExpansion> {
+        self.macro_expansions.get(&id)
     }
     /// The value of a parameter, when it is a known integer.
     pub fn param_value(&self, id: SignalId) -> Option<u64> {
@@ -547,6 +582,7 @@ pub(crate) mod tests_support {
             lazy: Default::default(),
             param_values: Default::default(),
             packages: vec![],
+            macro_expansions: Default::default(),
             made: Default::default(),
         }
     }

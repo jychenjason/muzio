@@ -21,8 +21,12 @@ async function open(path) {
 test("Messages: the bottom pane's second tab logs the status line; a result counts as unread", async () => {
   await until(() => st.info && qa("#tree .node").length, "loaded");
   await until(() => msgs().some((m) => /^Loaded/.test(q(".text", m).textContent)), "Loaded logged");
-  assert(!q("#wave-pane").classList.contains("messages"), "the Waveform tab first");
+  assert(q("#wave-pane").classList.contains("messages") && q('#bottom-tabs .tab[data-tab="messages"]').classList.contains("active"), "the Messages tab first");
   eq(q("#msg-unread").textContent, "", "nothing unread");
+  // Adding a signal brings the waveform up.
+  await addSignal(await invoke("signal_by_path", { path: "tb_top.clk" }));
+  assert(!q("#wave-pane").classList.contains("messages") && q("#wave-body").offsetHeight > 0, "the Waveform tab once a row is added");
+  st.tracks = []; renderWaveRows();
   logMsg("a result", { level: "result" });
   eq(q("#msg-unread").textContent, "1", "a result is unread");
   click(q('#bottom-tabs .tab[data-tab="messages"]'));

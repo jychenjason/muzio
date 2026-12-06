@@ -34,6 +34,15 @@ pub struct ScopeNode {
     pub def_name: Option<String>,
     pub target_path: Option<String>,
     pub has_children: bool,
+    /// An Instance made by a macro: the line where the macro is used, and the expansion.
+    pub macro_use: Option<MacroUse>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MacroUse {
+    pub line: u32,
+    #[serde(flatten)]
+    pub expansion: crate::design::MacroExpansion,
 }
 
 #[derive(Debug, Serialize)]
@@ -278,6 +287,7 @@ impl Session {
                 def_name: c.def_name.clone(),
                 target_path: c.target_path.clone(),
                 has_children: !c.children.is_empty() || !c.signals.is_empty(),
+                macro_use: self.db.macro_expansion(c.id).zip(c.loc.as_ref()).map(|(e, l)| MacroUse { line: l.line, expansion: e.clone() }),
             })
             .collect();
         let signals = s.signals.iter().filter_map(|id| self.signal_row(*id)).collect();

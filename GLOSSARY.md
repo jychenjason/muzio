@@ -99,6 +99,11 @@ A named set of waveform rows, shown together under a header that can be folded. 
 most one group; a group with no rows left goes away.
 _Avoid_: folder, bundle
 
+**Macro Expansion**:
+What a macro use that makes an Instance reads as, with its arguments put in. The Instance is
+placed at the macro's use; the expansion is shown under that line on request.
+_Avoid_: preprocessed text
+
 **Stale**:
 The state of a Design Database whose source files have changed since it was built.
 _Avoid_: outdated, dirty
