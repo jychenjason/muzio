@@ -158,6 +158,7 @@ re-index).
 | cancel a long search | Esc or **Cancel** |
 | remove rows | select (Ctrl-click for more), Delete |
 | struct fields | click the row's ▸ |
+| names for values (Alias) | right-click a row, **Alias…**: see below |
 | draw time readout | Ctrl+Shift+F |
 
 Reading a large file happens in the background: a row being read shows `loading NN%` and the
@@ -196,6 +197,16 @@ wave.snap = on                   # off (default) | on: Snap to changes
 ```
 
 A key left out means the default; removing every key removes the file.
+
+**Alias.** A row can show names instead of numbers, in the waves, the value column, the source
+and **find value**. An enum shows its names already. An FSM kept in parameters gets its state
+names without asking: when its `case` statements list parameters of two values, or parameters
+of three values are assigned to it (followed through ports and plain copies like
+`assign st_o = st;`). **Alias…** on a row's right-click menu edits the names, one `value name`
+per line (decimal, `0x1f`, `2'b01`, `'h1f`); **From source** offers the parameters assigned to it
+or listed by its `case` statements, **Load file…** / **Save file…** read and write alias files in
+the same form (`#` and `//` comments). It applies to the selected rows when the row is one of
+them. An empty list shows numbers. Names set this way are saved with the session.
 
 **Sessions.** **Save session…** writes the open design, waveform, rules, rows, Cursor, Markers
 and view to a `.muzio` file; reopen it with `muzio -session x.muzio`.
@@ -247,7 +258,7 @@ repo; after changing a golden design, simulate it again with Verilator from the
 `ghcr.io/vibeic/vibeic-eda` image (Docker):
 
 ```sh
-golden/basic/sim.sh; golden/arrays/sim.sh; golden/locals/sim.sh
+golden/basic/sim.sh; golden/arrays/sim.sh; golden/locals/sim.sh; golden/alias/sim.sh
 golden/ibex/fetch.sh && golden/ibex/sim.sh    # optional, not in the repo: the ibex tests skip without it
 ```
 

@@ -206,3 +206,6 @@ body.zooming, body.zooming * { cursor: col-resize !important; user-select: none 
 #source-pane > #find-bar { grid-row: 2; }
 #source-pane > #source { grid-row: 3; }
 #source-pane > #trace-panel { grid-row: 4; }
+#alias-text { width: 100%; box-sizing: border-box; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); padding: 4px 6px; resize: vertical; }
+#alias-dialog .pick { gap: 6px; }
+dialog code { font: inherit; color: var(--fg); }

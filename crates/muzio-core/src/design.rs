@@ -133,6 +133,8 @@ pub struct DesignDb {
     edges_by_outer: HashMap<SignalId, Vec<usize>>,
     edges_by_inner: HashMap<SignalId, Vec<usize>>,
     lazy: HashMap<SignalId, LazyArray>,
+    /// Values of parameters that are known integers.
+    param_values: HashMap<SignalId, u64>,
     /// Elements of lazy arrays made so far. They are never removed, so references to them live as
     /// long as the database (they are leaked: few are ever made).
     made: std::sync::Mutex<HashMap<SignalId, &'static Signal>>,
@@ -308,8 +310,20 @@ impl DesignDb {
             lazy.insert(id, a);
         }
 
+        // A database written before parameter values were kept has no such table.
+        let mut param_values = HashMap::new();
+        if let Ok(mut q) = c.prepare("SELECT signal_id, value FROM param_values") {
+            for r in q.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+                let (id, v) = r?;
+                if let Ok(v) = v.parse() {
+                    param_values.insert(id, v);
+                }
+            }
+        }
+
         Ok(Self {
             lazy,
+            param_values,
             made: Default::default(),
             scopes,
             signals,
@@ -381,6 +395,14 @@ impl DesignDb {
         let i: i64 = index.parse().ok()?;
         let array = *self.signal_by_path.get(base)?;
         self.element(array, i)
+    }
+    /// Paths of the packages.
+    pub fn package_paths(&self) -> Vec<&str> {
+        self.scopes.values().filter(|s| s.kind == "package").map(|s| s.path.as_str()).collect()
+    }
+    /// The value of a parameter, when it is a known integer.
+    pub fn param_value(&self, id: SignalId) -> Option<u64> {
+        self.param_values.get(&id).copied()
     }
     pub fn type_info(&self, id: TypeId) -> Option<&TypeInfo> {
         self.types.get(&id)
@@ -519,6 +541,7 @@ pub(crate) mod tests_support {
             edges_by_outer: Default::default(),
             edges_by_inner: Default::default(),
             lazy: Default::default(),
+            param_values: Default::default(),
             made: Default::default(),
         }
     }

@@ -291,9 +291,18 @@ private:
                               it == portDirs.end() ? nullptr : it->second);
                     break;
                 }
-                case SymbolKind::Parameter:
-                    addSignal(scopeId, m.as<ValueSymbol>(), "parameter", nullptr);
+                case SymbolKind::Parameter: {
+                    int64_t sid = addSignal(scopeId, m.as<ValueSymbol>(), "parameter", nullptr);
+                    // Its value, when it is a known integer: names for the values of a signal
+                    // (FSM states kept in localparams) come from these.
+                    auto& cv = m.as<ParameterSymbol>().getValue();
+                    if (cv.isInteger() && !cv.integer().hasUnknown()) {
+                        if (auto n = cv.integer().as<uint64_t>())
+                            db.insert("INSERT OR REPLACE INTO param_values(signal_id,value) VALUES(?,?)",
+                                      {sid, std::to_string(*n)});
+                    }
                     break;
+                }
                 case SymbolKind::Subroutine: {
                     // A function's or task's static locals (not its arguments or return value).
                     auto& sub = m.as<SubroutineSymbol>();
@@ -343,7 +352,7 @@ private:
         visitMembers(gb, id, nullptr, hierPath(gb), unnamed);
     }
 
-    void addSignal(int64_t scopeId, const ValueSymbol& v, const char* kind, const char* dir,
+    int64_t addSignal(int64_t scopeId, const ValueSymbol& v, const char* kind, const char* dir,
                    std::optional<std::string> atPath = std::nullopt) {
         auto& type = v.getType();
         auto l = loc(v.location);
@@ -354,6 +363,7 @@ private:
 
         size_t budget = kMaxArrayElements;
         expand(scopeId, sid, std::string(v.name), path, kind, dir, type, l, budget);
+        return sid;
     }
 
     // Child rows for what simulators dump piecewise: unpacked array elements (every dimension),

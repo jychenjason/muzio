@@ -17,6 +17,8 @@ const st = {
   selected: null, // selected signal id
   cursor: 0,
   markers: [],
+  /// Aliases the user set (signal id → [[value, name]]), saved with the session.
+  aliases: new Map(),
   view: { t0: 0, t1: 1 },
   tracks: [], // {row, track, expanded, fields}
   selectedRows: new Set(), // track indices
@@ -1446,6 +1448,68 @@ $("wave-canvas").addEventListener("dblclick", (e) => {
   if (r && !r.field) activeDriver(r.t.row.id, snapTime(tOf(e.offsetX, e.currentTarget.clientWidth), r));
 });
 
+// ---------- Alias: names for values ----------
+let aliasFor = null;
+const aliasLines = (names) => names.map(([v, n]) => `${v} ${n}`).join("\n");
+/// The Alias dialog of a signal; it applies to the selected rows when the signal's is one of them.
+async function aliasDialog(signalId) {
+  const a = await call("alias_get", { signal: signalId });
+  const sel = [...st.selectedRows].map((i) => st.tracks[i]?.row.id).filter((id) => id != null);
+  aliasFor = { ids: sel.includes(signalId) ? [...new Set(sel)] : [signalId], source: a.source, path: a.path };
+  const more = aliasFor.ids.length > 1 ? ` and ${aliasFor.ids.length - 1} more selected` : "";
+  $("alias-title").textContent = `Alias of ${a.path}${more}`;
+  $("alias-text").value = aliasLines(a.names);
+  $("alias-msg").textContent = a.names.length ? "" : a.source.length ? `The source offers ${a.source.length} names: From source.` : "";
+  $("alias-dialog").returnValue = "";
+  $("alias-dialog").showModal();
+}
+$("alias-source").onclick = () => {
+  const src = aliasFor?.source ?? [];
+  $("alias-text").value = aliasLines(src);
+  $("alias-msg").textContent = src.length ? `${src.length} names from the parameters in the source.` : "No parameters are assigned to it or listed by its case statements.";
+};
+$("alias-clear").onclick = () => { $("alias-text").value = ""; $("alias-msg").textContent = ""; };
+$("alias-load").onclick = async () => {
+  const cwd = st.lastReq?.cwd;
+  const p = await pickPath("file", "Alias file", cwd ? cwd + "/" : null);
+  if (!p) return;
+  try {
+    const names = await invoke("alias_read_file", { path: p });
+    $("alias-text").value = aliasLines(names);
+    $("alias-msg").textContent = `${names.length} names from ${basename(p)}.`;
+  } catch (e) { $("alias-msg").textContent = String(e); }
+};
+$("alias-save").onclick = async () => {
+  let names;
+  try { names = await invoke("alias_parse", { text: $("alias-text").value }); } catch (e) { $("alias-msg").textContent = String(e); return; }
+  const cwd = st.lastReq?.cwd ?? "";
+  const leaf = (aliasFor?.path ?? "signal").split(".").pop();
+  const p = await pickPath("save", "Save alias file", cwd, [{ name: "Alias files (*.alias)", extensions: ["alias"] }], `${leaf}.alias`);
+  if (!p) return;
+  try { await invoke("alias_write_file", { path: p, names }); $("alias-msg").textContent = `Saved to ${basename(p)}.`; } catch (e) { $("alias-msg").textContent = String(e); }
+};
+// Apply checks the text first: the dialog stays open on a mistake.
+$("alias-ok").onclick = async (e) => {
+  e.preventDefault();
+  let names;
+  try { names = await invoke("alias_parse", { text: $("alias-text").value }); } catch (err) { $("alias-msg").textContent = String(err); return; }
+  $("alias-dialog").close("ok");
+  await setAlias(aliasFor.ids, names);
+};
+/// Sets the alias of `ids` (kept in the session) and shows their rows with it.
+async function setAlias(ids, names) {
+  await call("alias_set", { signals: ids, names });
+  for (const id of ids) st.aliases.set(id, names);
+  const rows = st.tracks.filter((t) => ids.includes(t.row.id));
+  for (const t of rows) t.loading = { id: null, progress: 0 };
+  renderWaveRows();
+  if (rows.length) await fetchTracks(rows);
+  await refreshValues();
+  renderWaveRows();
+  if (st.sync.cursor) refreshAnnotations();
+  status(names.length ? `Alias of ${names.length} values set for ${ids.length} signal(s)` : `Alias removed from ${ids.length} signal(s)`);
+}
+
 // ---------- context menu ----------
 function contextMenu(e, signalId, fromWave) {
   e.preventDefault();
@@ -1454,6 +1518,7 @@ function contextMenu(e, signalId, fromWave) {
     ["Trace Driver", "D", () => runTrace(signalId, "driver")],
     ["Trace Load", "L", () => runTrace(signalId, "load")],
     ["Active Driver", "A", () => activeDriver(signalId)],
+    ["Alias…", "", () => aliasDialog(signalId)],
     fromWave ? ["Go to declaration", "dbl-click", () => jumpToSignal(signalId)] : ["Add to waveform", "dbl-click", () => addSignal(signalId)],
   ];
   if (fromWave) {
@@ -1573,7 +1638,7 @@ $("open-dialog").addEventListener("close", async () => {
   const f = $("open-dialog").querySelector("form");
   const v = (n) => f[n].value.trim() || null;
   st.lastReq = { cwd: v("cwd") ?? ".", filelist: v("filelist"), top: v("top"), wave: v("wave"), rules: [] };
-  st.tracks = []; st.selectedRows.clear(); st.markers = [];
+  st.tracks = []; st.selectedRows.clear(); st.markers = []; st.aliases.clear();
   undoStack.length = redoStack.length = 0;
   await openDesign(st.lastReq);
 });
@@ -1600,6 +1665,7 @@ function sessionState() {
     radix: st.radix, cursor: st.cursor, markers: st.markers, view: st.view, sync: st.sync,
     scope: treeNodes.get(st.scope)?.node.path ?? null,
     signals: st.tracks.map((t) => ({ path: t.row.path, expanded: t.expanded })),
+    aliases: Object.fromEntries([...st.aliases].map(([id, names]) => [st.tracks.find((t) => t.row.id === id)?.row.path ?? null, names]).filter(([p]) => p)),
   };
 }
 $("btn-save").onclick = () => $("save-dialog").showModal();
@@ -1627,6 +1693,12 @@ async function restoreSession(ui) {
   st.markers = (ui.markers ?? []).slice().sort((a, b) => a - b);
   st.cursor = ui.cursor ?? 0;
   const missing = [];
+  for (const [path, names] of Object.entries(ui.aliases ?? {})) {
+    const id = await call("signal_by_path", { path });
+    if (id == null) continue;
+    await call("alias_set", { signals: [id], names });
+    st.aliases.set(id, names);
+  }
   for (const s of ui.signals ?? []) {
     const id = await call("signal_by_path", { path: s.path });
     if (id == null) { missing.push(s.path); continue; }
@@ -1944,5 +2016,6 @@ $("settings-dialog").addEventListener("close", () => {
   } else status("Open a design: Open…  (or start with: muzio -f run.f -top tb_top -wave sim.fst  |  muzio -session x.muzio)");
   // A UI test (MUZIO_UI_TEST), run in this page's global scope.
   const uiTest = await invoke("ui_test_script").catch((e) => { console.error(e); return null; });
-  if (uiTest) (0, eval)(uiTest);
+  // A test that does not parse ends the run with its error, rather than leaving it waiting.
+  if (uiTest) try { (0, eval)(uiTest); } catch (e) { invoke("ui_test_report", { passed: 0, failed: 1, log: [`harness: ${e}`] }); }
 })();

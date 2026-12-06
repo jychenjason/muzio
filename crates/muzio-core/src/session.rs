@@ -3,7 +3,10 @@ use crate::binding::{Binding, ScopeBindingRule};
 use crate::design::{DesignDb, Loc, ScopeId, SignalId};
 use crate::search::{Cancelled, Control, Query, Search, SearchJob};
 use crate::wave::Change;
+use crate::alias::Alias;
 use crate::value::{self, Radix};
+use std::collections::HashMap;
+use std::sync::Arc;
 use crate::wave::Waveform;
 use crate::{Error, Result};
 use serde::Serialize;
@@ -15,6 +18,11 @@ pub struct Session {
     pub wave: Option<Waveform>,
     pub binding: Binding,
     pub rules: Vec<ScopeBindingRule>,
+    /// Names for the values of signals (see [`crate::alias`]).
+    aliases: HashMap<SignalId, Arc<Alias>>,
+    /// Signals whose source was looked at for aliases, or whose alias the user set.
+    alias_checked: std::collections::HashSet<SignalId>,
+    sources: crate::alias::SourceCache,
 }
 
 #[derive(Debug, Serialize)]
@@ -78,13 +86,13 @@ pub struct TrackChange {
     pub dense: bool,
 }
 
-fn track_from(db: &DesignDb, g: &crate::design::Signal, wave_path: Option<String>, changes: &[Change], radix: Radix) -> Track {
+fn track_from(db: &DesignDb, g: &crate::design::Signal, wave_path: Option<String>, changes: &[Change], radix: Radix, alias: Option<&Alias>) -> Track {
     let changes = changes
         .iter()
         .map(|c| TrackChange {
             time: c.time,
             bits: c.bits.clone(),
-            text: value::format(&c.bits, radix, db, g.type_id),
+            text: value::format_as(&c.bits, radix, db, g.type_id, alias),
             dense: c.dense,
         })
         .collect();
@@ -137,6 +145,7 @@ struct TrackItem {
     signal: SignalId,
     wave_path: String,
     fields: bool,
+    alias: Option<Arc<Alias>>,
 }
 
 impl TrackJob {
@@ -186,7 +195,7 @@ impl TrackJob {
         let mut out = Vec::new();
         for (item, changes) in self.items.iter().zip(windows) {
             let g = self.db.signal(item.signal).ok_or(Cancelled)?;
-            let track = track_from(&self.db, g, Some(item.wave_path.clone()), &changes, self.radix);
+            let track = track_from(&self.db, g, Some(item.wave_path.clone()), &changes, self.radix, item.alias.as_deref());
             let fields = match (item.fields, g.type_id) {
                 (true, Some(tid)) => Some(fields_from(&self.db, tid, &changes, self.radix)),
                 _ => None,
@@ -241,7 +250,7 @@ impl Session {
     pub fn open(db_path: impl AsRef<Path>, wave_path: Option<&Path>, rules: Vec<ScopeBindingRule>) -> Result<Self> {
         let db = std::sync::Arc::new(DesignDb::open(db_path)?);
         let wave = wave_path.map(Waveform::open).transpose()?;
-        let mut s = Session { db, wave, binding: Binding::default(), rules };
+        let mut s = Session { db, wave, binding: Binding::default(), rules, aliases: HashMap::new(), alias_checked: Default::default(), sources: Default::default() };
         s.rebind();
         Ok(s)
     }
@@ -349,7 +358,8 @@ impl Session {
             if let Some(bits) = bits {
                 // Parameters read as numbers, whatever the radix.
                 let r = if g.kind == "parameter" { Radix::Dec } else { radix };
-                out.push(Annotation { signal: id, name: g.name.clone(), text: value::format(&bits, r, &self.db, g.type_id) });
+                let alias = if g.kind == "parameter" { None } else { self.aliases.get(&id).cloned() };
+                out.push(Annotation { signal: id, name: g.name.clone(), text: value::format_as(&bits, r, &self.db, g.type_id, alias.as_deref()) });
             }
         }
         out
@@ -357,13 +367,15 @@ impl Session {
 
     /// The changes of `signal` to draw in `view`.
     pub fn track(&mut self, signal: SignalId, radix: Radix, view: View) -> Result<Track> {
-        let g = self.db.signal(signal).ok_or_else(|| Error::Other(format!("no signal {signal}")))?;
+        let alias = self.alias(signal);
+        let db = self.db.clone();
+        let g = db.signal(signal).ok_or_else(|| Error::Other(format!("no signal {signal}")))?;
         let wave_path = self.binding.wave_path(signal).map(str::to_string);
         let mut changes = Vec::new();
         if let (Some(wp), Some(wave)) = (&wave_path, self.wave.as_mut()) {
             changes = wave.window(wp, view.t0, view.t1, view.min_dt()).unwrap_or_default();
         }
-        Ok(track_from(&self.db, g, wave_path, &changes, radix))
+        Ok(track_from(&db, g, wave_path, &changes, radix, alias.as_deref()))
     }
 
     /// [`Self::track`] and, with `fields`, [`Self::struct_tracks`]. A signal in memory is answered
@@ -383,11 +395,12 @@ impl Session {
         let mut done = Vec::with_capacity(rows.len());
         let mut items = Vec::new();
         for (slot, &(signal, fields)) in rows.iter().enumerate() {
+            let alias = self.alias(signal);
             let g = self.db.signal(signal).ok_or_else(|| Error::Other(format!("no signal {signal}")))?;
             if let (Some(wp), Some(wave)) = (self.binding.wave_path(signal), self.wave.as_ref()) {
                 if let Some(sig) = wave.unloaded(wp).and_then(|sr| wave.search_sig(sr)) {
                     let fields = fields && g.type_id.is_some();
-                    items.push(TrackItem { slot, sig, signal, wave_path: wp.to_string(), fields });
+                    items.push(TrackItem { slot, sig, signal, wave_path: wp.to_string(), fields, alias });
                     done.push(None);
                     continue;
                 }
@@ -417,7 +430,7 @@ impl Session {
                 let g = self.db.signal(*id)?;
                 self.binding.wave_path(*id)?;
                 let bits = values.next()??;
-                Some(value::format(&bits, radix, &self.db, g.type_id))
+                Some(value::format_as(&bits, radix, &self.db, g.type_id, self.aliases.get(id).map(|a| &**a)))
             })
             .collect()
     }
@@ -441,7 +454,8 @@ impl Session {
     pub fn find_value(&mut self, signal: SignalId, t: u64, text: &str, radix: Radix) -> Option<u64> {
         let g = self.db.signal(signal)?;
         let wp = self.binding.wave_path(signal)?;
-        let m = crate::search::value_matcher(&self.db, g.type_id, text, radix);
+        let alias = self.aliases.get(&signal).cloned();
+        let m = crate::search::value_matcher(&self.db, g.type_id, text, radix, alias);
         self.wave.as_mut()?.find(wp, t, m)
     }
 
@@ -456,7 +470,8 @@ impl Session {
         if let Some(wave) = self.wave.as_ref() {
             if let Some(sig) = wave.unloaded(wp).and_then(|sr| wave.search_sig(sr)) {
                 let path = wave.path().to_path_buf();
-                return Search::Job(SearchJob { path, sig, t, query, db: self.db.clone(), type_id });
+                let alias = self.aliases.get(&signal).cloned();
+                return Search::Job(SearchJob { path, sig, t, query, db: self.db.clone(), type_id, alias });
             }
         }
         Search::Done(match query {
@@ -482,6 +497,40 @@ impl Session {
 
     pub fn timescale_fs(&self) -> u64 {
         self.wave.as_ref().map_or(1000, |w| w.timescale_fs())
+    }
+
+    /// The names shown for `signal`'s values. The first time a signal is asked about, its
+    /// source is looked at: an FSM kept in parameters gets its state names.
+    pub fn alias(&mut self, signal: SignalId) -> Option<Arc<Alias>> {
+        if self.alias_checked.insert(signal) {
+            let found = crate::alias::from_source(&self.db, signal, &mut self.sources, crate::alias::Evidence::Fsm);
+            if !found.is_empty() {
+                self.aliases.insert(signal, Arc::new(found.into_iter().collect()));
+            }
+        }
+        self.aliases.get(&signal).cloned()
+    }
+
+    /// `signal`'s alias as (value, name) in value order; empty when it has none.
+    pub fn alias_list(&mut self, signal: SignalId) -> Vec<(u64, String)> {
+        let mut v: Vec<(u64, String)> = self.alias(signal).map(|a| a.iter().map(|(k, n)| (*k, n.clone())).collect()).unwrap_or_default();
+        v.sort_by_key(|(k, _)| *k);
+        v
+    }
+
+    /// Sets `signal`'s alias; an empty one removes it (and it is not looked for again).
+    pub fn set_alias(&mut self, signal: SignalId, names: Vec<(u64, String)>) {
+        self.alias_checked.insert(signal);
+        if names.is_empty() {
+            self.aliases.remove(&signal);
+        } else {
+            self.aliases.insert(signal, Arc::new(names.into_iter().collect()));
+        }
+    }
+
+    /// What the source gives for `signal`'s alias (see [`crate::alias::from_source`]).
+    pub fn alias_from_source(&mut self, signal: SignalId) -> Vec<(u64, String)> {
+        crate::alias::from_source(&self.db, signal, &mut crate::alias::SourceCache::default(), crate::alias::Evidence::Any)
     }
 
     /// Which driver of `signal` made its value at `t` (see [`crate::active`]).

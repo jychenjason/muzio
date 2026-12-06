@@ -90,6 +90,10 @@ _Avoid_: marker (a Marker is an extra, named time point)
 An extra, named time point kept alongside the Cursor, used to measure time between events.
 _Avoid_: bookmark
 
+**Alias**:
+Names shown for a Signal's values instead of numbers, such as the states of an FSM kept in parameters.
+_Avoid_: value map, mnemonic
+
 **Stale**:
 The state of a Design Database whose source files have changed since it was built.
 _Avoid_: outdated, dirty

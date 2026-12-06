@@ -13,6 +13,16 @@ pub enum Radix {
 
 /// Formats `bits` (MSB first) in `radix`; an enum-typed value shows its name when it has one.
 pub fn format(bits: &str, radix: Radix, db: &DesignDb, type_id: Option<TypeId>) -> String {
+    format_as(bits, radix, db, type_id, None)
+}
+
+/// [`format`], with the names of an [`crate::alias::Alias`] first.
+pub fn format_as(bits: &str, radix: Radix, db: &DesignDb, type_id: Option<TypeId>, alias: Option<&crate::alias::Alias>) -> String {
+    if let Some(a) = alias.filter(|a| !a.is_empty()) {
+        if let Some(name) = to_u64(bits).and_then(|n| a.get(&n)) {
+            return name.clone();
+        }
+    }
     if let Some(t) = type_id.and_then(|id| db.type_info(id)) {
         if t.kind == "enum" {
             if let Some(n) = to_u64(bits) {

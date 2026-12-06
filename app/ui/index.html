@@ -131,6 +131,21 @@
       <menu><button value="cancel">Cancel</button><button value="ok">Save</button></menu>
     </form>
   </dialog>
+  <dialog id="alias-dialog">
+    <form method="dialog">
+      <h3 id="alias-title">Alias</h3>
+      <p class="hint">Names shown for values instead of numbers, one <code>value name</code> per line. A value is decimal, <code>0x1f</code>, or <code>2'b01</code> / <code>'h1f</code>. An empty list shows numbers.</p>
+      <textarea id="alias-text" rows="12" cols="48" spellcheck="false" placeholder="0 IDLE&#10;1 BUSY"></textarea>
+      <p class="hint" id="alias-msg"></p>
+      <div class="pick">
+        <button type="button" id="alias-source" title="The parameters assigned to it and listed by its case statements">From source</button>
+        <button type="button" id="alias-load">Load file…</button>
+        <button type="button" id="alias-save">Save file…</button>
+        <button type="button" id="alias-clear">Clear</button>
+      </div>
+      <menu><button value="cancel">Cancel</button><button value="ok" id="alias-ok">Apply</button></menu>
+    </form>
+  </dialog>
   <dialog id="range-dialog">
     <form method="dialog">
       <h3 id="range-title">Elements to add</h3>

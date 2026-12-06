@@ -1,5 +1,6 @@
 //! Core of muzio, the SystemVerilog debugger: the Design Database, Waveform Files, and the Binding between them.
 pub mod active;
+pub mod alias;
 pub mod binding;
 pub mod design;
 pub mod search;

@@ -595,9 +595,10 @@ struct ActiveView {
 fn active_driver(app: State<App>, signal: i64, time: u64, radix: Radix) -> CmdResult<ActiveView> {
     with(&app, |l| {
         let a = l.session.active_driver(signal, time);
+        let alias = l.session.alias(signal);
         let db = &l.session.db;
         let g = db.signal(signal).ok_or("no such signal")?;
-        let show = |b: &str| muzio_core::value::format(b, radix, db, g.type_id);
+        let show = |b: &str| muzio_core::value::format_as(b, radix, db, g.type_id, alias.as_deref());
         let mut files: std::collections::HashMap<String, Vec<String>> = Default::default();
         let candidates = a
             .candidates
@@ -614,6 +615,60 @@ fn active_driver(app: State<App>, signal: i64, time: u64, radix: Radix) -> CmdRe
             .collect();
         Ok(ActiveView { time: a.time, value: a.bits.as_deref().map(show), path: g.path.clone(), candidates })
     })
+}
+
+#[derive(Serialize)]
+struct AliasView {
+    path: String,
+    width: u32,
+    /// The names shown now, by value.
+    names: Vec<(u64, String)>,
+    /// What the source offers.
+    source: Vec<(u64, String)>,
+}
+
+/// A signal's alias, and what its source offers for one.
+#[tauri::command]
+fn alias_get(app: State<App>, signal: i64) -> CmdResult<AliasView> {
+    with(&app, |l| {
+        let g = l.session.db.signal(signal).ok_or("no such signal")?;
+        let (path, width) = (g.path.clone(), g.width);
+        Ok(AliasView { path, width, names: l.session.alias_list(signal), source: l.session.alias_from_source(signal) })
+    })
+}
+
+/// Sets the alias of `signals`; an empty list removes it.
+#[tauri::command]
+fn alias_set(app: State<App>, signals: Vec<i64>, names: Vec<(u64, String)>) -> CmdResult<()> {
+    with(&app, |l| {
+        for s in signals {
+            l.session.set_alias(s, names.clone());
+        }
+        Ok(())
+    })
+}
+
+/// Reads alias text: `value name` lines (see [`muzio_core::alias::parse`]).
+#[tauri::command]
+fn alias_parse(text: String) -> CmdResult<Vec<(u64, String)>> {
+    muzio_core::alias::parse(&text).map_err(err)
+}
+
+/// Reads an alias file.
+#[tauri::command]
+fn alias_read_file(path: String) -> CmdResult<Vec<(u64, String)>> {
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+    muzio_core::alias::parse(&text).map_err(|e| format!("{path}: {e}"))
+}
+
+/// Writes an alias file, one `value name` per line.
+#[tauri::command]
+fn alias_write_file(path: String, names: Vec<(u64, String)>) -> CmdResult<()> {
+    let mut text = String::from("# muzio alias file: value name\n");
+    for (v, n) in names {
+        text += &format!("{v} {n}\n");
+    }
+    std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))
 }
 
 /// Puts `text` on the system clipboard.
@@ -1031,6 +1086,11 @@ fn main() {
             startup_args,
             find_names,
             active_driver,
+            alias_get,
+            alias_set,
+            alias_parse,
+            alias_read_file,
+            alias_write_file,
             copy_text,
             instances_of,
             module_names,

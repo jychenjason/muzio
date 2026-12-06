@@ -43,6 +43,8 @@ CREATE TABLE signals (
   type_id INTEGER REFERENCES types(id),
   file INTEGER REFERENCES files(id), line INTEGER, col INTEGER
 );
+-- The value of a parameter that is a known integer (decimal).
+CREATE TABLE param_values (signal_id INTEGER PRIMARY KEY REFERENCES signals(id), value TEXT NOT NULL);
 CREATE TABLE diagnostics (
   severity TEXT NOT NULL, message TEXT NOT NULL,
   file INTEGER REFERENCES files(id), line INTEGER, col INTEGER
