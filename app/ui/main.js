@@ -337,8 +337,8 @@ function highlight(line, inBlock) {
           const els = [...st.ann.keys()].filter((k) => k.startsWith(w + "["));
           if (els.length) html += `<span class="ann">{${els.map((k) => esc(st.ann.get(k))).join(",")}}</span>`;
         }
-      } else if (!/\.\s*$/.test(line.slice(0, i)) && st.insts.has(w)) html += `<span class="inst" data-inst="${w}">${w}</span>`;
-      else if (!/\.\s*$/.test(line.slice(0, i)) && st.modules.has(w)) html += `<span class="mod" data-module="${w}">${w}</span>`;
+      } else if (!/\.\s*$/.test(line.slice(0, i)) && st.insts.has(w)) html += `<span class="inst" data-inst="${w}" title="Double-click: its Module's definition">${w}</span>`;
+      else if (!/\.\s*$/.test(line.slice(0, i)) && st.modules.has(w)) html += `<span class="mod" data-module="${w}" title="Double-click: where it is instantiated">${w}</span>`;
       else html += w;
       i += w.length;
       continue;
@@ -371,8 +371,6 @@ $("source").addEventListener("mousedown", (e) => {
 $("source").addEventListener("click", (e) => {
   const d = e.target.dataset ?? {};
   if (d.signal) selectSignal(Number(d.signal), "rtl");
-  else if (d.module) showInstancesOf(d.module);
-  else if (d.inst) enterInstance(d.inst);
 });
 
 // ---------- Modules and Instances named in the source ----------
@@ -390,8 +388,8 @@ async function goToInstantiation(h) {
   await showScopeAt(h.parent, h.parent_path, h.loc?.line);
   status(`${h.path}: instantiated at ${h.loc ? `${basename(h.loc.file)}:${h.loc.line}` : "?"} in ${h.parent_path}`, false);
 }
-/// A click on a Module's name: where it is instantiated. One place: there; more: listed in
-/// Messages to choose from.
+/// A double-click on a Module's name: where it is instantiated. More than one place: listed in
+/// Messages to choose from, and the first shown.
 async function showInstancesOf(module) {
   const all = await call("instances_of", { module });
   // A Top is not instantiated in the design.
@@ -409,20 +407,26 @@ async function showInstancesOf(module) {
     logMsg(`${module}: instantiated once`, { level: "result", items });
     await goToInstantiation(list[0]);
   } else {
-    logMsg(`${module}: instantiated in ${list.length} places; click one to go there`, { level: "result", items, show: true });
-    status(`${module}: ${list.length} Instances, listed in Messages`, false);
+    const el = logMsg(`${module}: instantiated in ${list.length} places; showing the first, click another to go there`, { level: "result", items, show: true });
+    el.querySelector(".hit")?.classList.add("active");
+    await goToInstantiation(list[0]);
+    status(`${module}: ${list.length} Instances, listed in Messages; showing ${list[0].path}`, false);
   }
 }
-/// A click on an Instance's name in its parent's source: into the Instance (if a generate loop
-/// makes several, they are listed to choose from).
+/// A double-click on an Instance's name in its parent's source: into the Instance, at its
+/// Module's definition. If a generate loop makes several, they are listed to choose from, and
+/// the first is opened.
 async function enterInstance(name) {
   const list = st.insts.get(name) ?? [];
   const go = async (n) => { const id = await revealScope(n.path); if (id != null) await selectScope(id); };
-  if (list.length === 1) return go(list[0]);
-  logMsg(`${name}: ${list.length} Instances (one per generate iteration); click one to open it`, {
-    level: "result", show: true,
-    items: list.map((n) => ({ kind: n.kind, label: n.path, detail: n.def_name ?? "", act: () => go(n) })),
-  });
+  if (list.length > 1) {
+    const el = logMsg(`${name}: ${list.length} Instances (one per generate iteration); showing the first, click another to open it`, {
+      level: "result", show: true,
+      items: list.map((n) => ({ kind: n.kind, label: n.path, detail: n.def_name ?? "", act: () => go(n) })),
+    });
+    el.querySelector(".hit")?.classList.add("active");
+  }
+  if (list.length) await go(list[0]);
 }
 
 // ---------- finding names in the whole design ----------
@@ -580,9 +584,15 @@ document.addEventListener("keydown", (e) => {
     inp.setSelectionRange(1, 1);
   }
 });
+// A double-click on a Signal adds it to the waveform; on a Module's name goes to where it is
+// instantiated; on an Instance's name goes to its Module's definition.
 $("source").addEventListener("dblclick", (e) => {
-  const sid = e.target.dataset?.signal;
-  if (sid) addSignal(Number(sid));
+  const d = e.target.dataset ?? {};
+  if (d.signal) addSignal(Number(d.signal));
+  else if (d.module || d.inst) {
+    window.getSelection()?.removeAllRanges(); // not the word the double-click selected
+    if (d.module) showInstancesOf(d.module); else enterInstance(d.inst);
+  }
 });
 
 // ---------- selection ----------

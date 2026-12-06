@@ -65,35 +65,52 @@ test("find in the hierarchy: Instances and Signals of the whole design, listed i
   click(q('#bottom-tabs .tab[data-tab="wave"]'));
 });
 
-test("a Module's name in the source: where it is instantiated (one: there; more: a list)", async () => {
+/// A plain double-click (the harness's dblclick also clicks first, which is what a hand does).
+const msgWith = (re) => msgs().findLast((m) => re.test(q(".text", m).textContent));
+const dbl = (el) => { const [x, y] = center(el); mouse(el, "dblclick", x, y, { detail: 2 }); };
+
+test("a Module's name in the source, double-clicked: where it is instantiated (more: listed, the first shown)", async () => {
   await open("tb_top.u_dut");
   // `stage` in dut's source: two Instances (one per generate iteration).
   const stage = q('#source .mod[data-module="stage"]');
   assert(stage, "stage is a link");
+  const nMsgs = msgs().length;
   click(stage);
-  await until(() => /stage: instantiated in 2 places/.test(q(".text", lastMsg()).textContent), "two places");
+  await sleep(100);
+  eq(selectedPath(), "tb_top.u_dut", "a single click goes nowhere");
+  eq(msgs().length, nMsgs, "nor lists anything");
+  dblclick(q('#source .mod[data-module="stage"]')); // the source may have been drawn again
+  const placed = await until(() => msgWith(/stage: instantiated in 2 places/), "two places");
   assert(q("#wave-pane").classList.contains("messages"), "listed in Messages");
-  eq(items().map(label).join(" "), "tb_top.u_dut.g_stage[0].u_stage tb_top.u_dut.g_stage[1].u_stage", "both");
-  click(items()[1]);
+  eq(items(placed).map(label).join(" "), "tb_top.u_dut.g_stage[0].u_stage tb_top.u_dut.g_stage[1].u_stage", "both");
+  await until(() => selectedPath() === "tb_top.u_dut.g_stage[0]" && Number(hlLine()?.dataset.line) === 17, `the first at once: dut.sv:17 in g_stage[0] (is ${selectedPath()} line ${hlLine()?.dataset.line})`);
+  assert(items(placed)[0].classList.contains("active"), "the first marked in the list");
+  click(items(placed)[1]);
   await until(() => selectedPath() === "tb_top.u_dut.g_stage[1]" && Number(hlLine()?.dataset.line) === 17, `dut.sv:17 in g_stage[1] (is ${selectedPath()} line ${hlLine()?.dataset.line})`);
   // `dut` in dut's own header: instantiated once, in tb_top: there at once.
-  click(q('#source .mod[data-module="dut"]'));
+  dblclick(q('#source .mod[data-module="dut"]'));
   await until(() => selectedPath() === "tb_top" && hlLine()?.textContent.includes("u_dut ("), "tb_top's line of u_dut");
   // tb_top itself is the Top.
-  click(q('#source .mod[data-module="tb_top"]'));
+  dblclick(q('#source .mod[data-module="tb_top"]'));
   await until(() => /tb_top is a Top/.test(q(".text", lastMsg()).textContent) && lastMsg().classList.contains("warn"), "a Top");
   click(q('#bottom-tabs .tab[data-tab="wave"]'));
 });
 
-test("an Instance's name in the source: into it (a generate loop's: a list)", async () => {
+test("an Instance's name in the source, double-clicked: its Module's definition (a generate loop's: listed, the first opened)", async () => {
   await open("tb_top");
   click(q('#source .inst[data-inst="u_dut"]'));
+  await sleep(100);
+  eq(selectedPath(), "tb_top", "a single click goes nowhere");
+  dbl(q('#source .inst[data-inst="u_dut"]'));
   await until(() => selectedPath() === "tb_top.u_dut" && st.source.scope_path === "tb_top.u_dut", "into u_dut");
-  click(q('#source .inst[data-inst="u_stage"]'));
-  await until(() => /u_stage: 2 Instances/.test(q(".text", lastMsg()).textContent), "two u_stage");
-  click(items()[0]);
-  await until(() => selectedPath() === "tb_top.u_dut.g_stage[0].u_stage", "g_stage[0].u_stage");
-  // `.clk (clk)`: the port name is not this scope's Signal, nor a link.
+  assert(/module\s+dut\b/.test(q("#source").innerText), "dut's definition shown");
+  eq(window.getSelection().toString(), "", "the word is not left selected");
+  dbl(q('#source .inst[data-inst="u_stage"]'));
+  const two = await until(() => msgWith(/u_stage: 2 Instances/), "two u_stage");
+  await until(() => selectedPath() === "tb_top.u_dut.g_stage[0].u_stage", "the first opened at once");
+  assert(/module\s+stage\b/.test(q("#source").innerText), "stage's definition shown");
+  click(items(two)[1]);
+  await until(() => selectedPath() === "tb_top.u_dut.g_stage[1].u_stage", "g_stage[1].u_stage");
   click(q('#bottom-tabs .tab[data-tab="wave"]'));
 });
 

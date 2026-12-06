@@ -111,9 +111,11 @@ re-index).
   Enter / Shift+Enter for the next and previous match, **Aa** for case, **word** for whole
   words, Esc to close. The values printed in the source are not searched.
 - **Go to a line**: **Ctrl+G**, or type `:123` in the find box.
-- **Module names** in the source are links (blue): a click goes to where that Module is
-  instantiated; if it is instantiated in more than one place, the places are listed in
-  **Messages** to choose from. **Instance names** (green) lead into the Instance.
+- **Module names** in the source (blue, dotted underline): a double-click goes to where that
+  Module is instantiated; if it is instantiated in more than one place, the places are listed in
+  **Messages** to choose from and the first is shown. **Instance names** (green): a
+  double-click goes to the definition of the Instance's Module (into the Instance; a generate
+  loop's several are listed and the first is opened).
 
 **Messages**
 - The bottom pane's second tab, next to **Waveform**: the status line's messages, errors, and the
