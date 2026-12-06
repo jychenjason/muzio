@@ -1906,9 +1906,18 @@ function showMenu(e, items) {
     d.onmousedown = (ev) => { ev.stopPropagation(); m.hidden = true; fn(); };
     m.appendChild(d);
   }
-  m.style.left = `${e.clientX}px`;
-  m.style.top = `${e.clientY}px`;
   m.hidden = false;
+  placeInWindow(m, e.clientX, e.clientY);
+}
+/// Keeps a menu opened at (x, y) inside the window: one that would run past the bottom opens
+/// upward from the pointer (or sits at the bottom edge), past the right edge to the left; one
+/// taller than the window scrolls.
+function placeInWindow(m, x, y) {
+  // Its size measured where it has the whole window: near an edge it would shrink to the room left.
+  m.style.left = "0px"; m.style.top = "0px";
+  const pad = 4, w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = `${x + w <= innerWidth - pad ? x : Math.max(pad, x - w >= pad ? x - w : innerWidth - w - pad)}px`;
+  m.style.top = `${y + h <= innerHeight - pad ? y : Math.max(pad, y - h >= pad ? y - h : innerHeight - h - pad)}px`;
 }
 document.addEventListener("mousedown", () => ($("ctx-menu").hidden = true));
 $("source").addEventListener("contextmenu", (e) => {

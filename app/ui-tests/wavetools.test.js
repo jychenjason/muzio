@@ -192,3 +192,32 @@ test("a horizontal scroll bar under the waves, unless the whole file is in view"
   await sleep(0);
   assert(bar.hidden, "hidden again at Fit");
 });
+
+test("a row's right-click menu stays inside the window, near its bottom and right edges too", async () => {
+  await until(() => st.info && qa("#tree .node").length > 2, "loaded");
+  if (!st.tracks.length) await addPaths(["tb_top.clk"]);
+  const row = { dispatchEvent: (ev) => q("#wave-names .row").dispatchEvent(ev) }; // drawn again after each
+  const inside = (where) => {
+    const r = q("#ctx-menu").getBoundingClientRect();
+    assert(!q("#ctx-menu").hidden, `${where}: shown`);
+    assert(r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth,
+      `${where}: ${r.left},${r.top}..${r.right},${r.bottom} in ${innerWidth}x${innerHeight}`);
+    return r;
+  };
+  // Opened at the pointer where there is room.
+  row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
+  let r = inside("top left");
+  eq([r.left, r.top], [100, 100], "at the pointer");
+  document.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  // Near the bottom: it opens upward, its bottom at the pointer.
+  row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: innerHeight - 10 }));
+  r = inside("bottom");
+  assert(Math.abs(r.bottom - (innerHeight - 10)) < 1, `upward from the pointer (bottom ${r.bottom})`);
+  eq(qa("#ctx-menu div").at(-1).getBoundingClientRect().bottom <= innerHeight, true, "its last item visible");
+  document.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  // Near the right edge: to the left of the pointer.
+  row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: innerWidth - 10, clientY: innerHeight - 10 }));
+  r = inside("bottom right");
+  assert(Math.abs(r.right - (innerWidth - 10)) < 1, `left of the pointer (right ${r.right})`);
+  document.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+});
