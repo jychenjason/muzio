@@ -22,8 +22,8 @@
           <button data-act="undo">Undo<span class="key">Ctrl+Z</span></button>
           <button data-act="redo">Redo<span class="key">Ctrl+Y</span></button>
           <hr />
-          <button data-act="find">Find in source…<span class="key">Ctrl+F</span></button>
-          <button data-act="goto">Go to line…<span class="key">Ctrl+G</span></button>
+          <button data-act="find" class="check">Find in source…<span class="key">Ctrl+F</span></button>
+          <button data-act="goto" class="check">Go to line…<span class="key">Ctrl+G</span></button>
         </div></div>
       <div class="menu"><button type="button" class="menu-top">View</button>
         <div class="menu-pop" hidden>
@@ -33,8 +33,8 @@
           <label title="A signal selected in the source is selected in the waveform, and back"><input type="checkbox" id="sync-selection" checked /> Selection sync</label>
           <label title="Selecting an Instance shows its source"><input type="checkbox" id="sync-scope" checked /> Scope sync</label>
           <hr />
-          <button data-act="tab-wave">Waveform</button>
-          <button data-act="tab-messages">Messages</button>
+          <button data-act="tab-wave" class="check">Waveform</button>
+          <button data-act="tab-messages" class="check">Messages</button>
         </div></div>
       <div class="menu"><button type="button" class="menu-top">Tools</button>
         <div class="menu-pop" hidden>
@@ -68,11 +68,14 @@
       <div class="pane-title"><span id="source-title">Source</span>
         <button id="btn-editor" title="Open in external editor ($MUZIO_EDITOR)">Open in editor</button></div>
       <div id="find-bar" hidden>
-        <input id="find-input" placeholder="find in source (Enter, Shift+Enter); :line to go to a line" spellcheck="false" />
-        <span id="find-count"></span>
-        <button id="find-prev" title="Previous (Shift+Enter)">▲</button><button id="find-next" title="Next (Enter)">▼</button>
-        <label title="Match case"><input type="checkbox" id="find-case" /> Aa</label>
-        <label title="Whole word"><input type="checkbox" id="find-word" /> word</label>
+        <input id="find-input" class="find-only" placeholder="find in source (Enter, Shift+Enter); :line to go to a line" spellcheck="false" />
+        <span id="find-count" class="find-only"></span>
+        <button id="find-prev" class="find-only" title="Previous (Shift+Enter)">▲</button><button id="find-next" class="find-only" title="Next (Enter)">▼</button>
+        <label class="find-only" title="Match case"><input type="checkbox" id="find-case" /> Aa</label>
+        <label class="find-only" title="Whole word"><input type="checkbox" id="find-word" /> word</label>
+        <label class="goto-only" for="goto-input">Go to line</label>
+        <input id="goto-input" class="goto-only" placeholder="line number (Enter)" inputmode="numeric" spellcheck="false" />
+        <span id="goto-range" class="goto-only"></span>
         <button id="find-close" title="Close (Esc)">✕</button>
       </div>
       <div id="source"></div>

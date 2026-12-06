@@ -31,6 +31,8 @@ button:disabled:hover { border-color: var(--line); }
 .menu-pop > button, .menu-pop > label { display: flex; align-items: center; gap: 6px; text-align: left; background: none; border: none; border-radius: 0; padding: 4px 14px; cursor: default; white-space: nowrap; }
 .menu-pop > button:not(:disabled):hover, .menu-pop > label:hover { background: var(--sel); }
 .menu-pop > button:not(:has(input)) { padding-left: 33px; }
+.menu-pop > button.check { position: relative; }
+.menu-pop > button.check.checked::before { content: "✓"; position: absolute; left: 14px; color: var(--accent); }
 .menu-pop .key { margin-left: auto; padding-left: 24px; color: var(--dim); }
 .menu-pop hr { border: none; border-top: 1px solid var(--line); margin: 3px 0; }
 #toolbar > #title { margin-left: auto; color: var(--dim); flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
@@ -226,6 +228,10 @@ body.zooming, body.zooming * { cursor: col-resize !important; user-select: none 
 /* Source: find bar and its matches. */
 #find-bar { display: flex; gap: 6px; align-items: center; padding: 3px 8px; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; }
 #find-bar input:not([type]) { flex: 1 1 auto; min-width: 0; }
+/* The bar finds text or goes to a line: each with its own box. */
+#find-bar.line .find-only, #find-bar:not(.line) .goto-only { display: none; }
+#goto-input { max-width: 12em; }
+#goto-range { color: var(--dim); }
 #find-bar > * { flex-shrink: 0; }
 #find-bar label { display: flex; align-items: center; gap: 3px; color: var(--dim); }
 #find-count { color: var(--dim); min-width: 5em; }

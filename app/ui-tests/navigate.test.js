@@ -197,13 +197,48 @@ test("find in the source: Ctrl+F, Enter / Shift+Enter, case, whole word, :line, 
   key("Escape", inp);
   assert(q("#find-bar").hidden && CSS.highlights.get("find").size === 0 && CSS.highlights.get("find-cur").size === 0, "closed, no highlights");
   assert(fills(q("#source-pane > .pane-title")) && q("#source").offsetHeight === h0, "the room back");
-  // Ctrl+G: the bar with ":".
+  // Ctrl+G: its own box for the line; the text being found stays.
+  inp.value = "clk";
   key("g", document.body, { ctrlKey: true });
-  await until(() => !q("#find-bar").hidden && inp.value === ":", "Ctrl+G");
-  type(":5");
-  key("Enter", inp);
+  const go = q("#goto-input");
+  await until(() => !q("#find-bar").hidden && document.activeElement === go, "Ctrl+G: the line box, focused");
+  assert(!inp.offsetParent && q("#find-count").offsetParent == null, "the find box and its count hidden");
+  eq(CSS.highlights.get("find").size, 0, "no find highlights while going to a line");
+  go.value = "5";
+  key("Enter", go);
   await until(() => Number(hlLine()?.dataset.line) === 5, "line 5");
+  // Ctrl+F after Ctrl+G: the find box again, with its own text, not the line.
+  key("f", document.body, { ctrlKey: true });
+  await until(() => document.activeElement === inp && inp.offsetParent, "Ctrl+F: the find box");
+  eq(inp.value, "clk", "the find text kept");
+  assert(!go.offsetParent, "the line box hidden");
   key("Escape", inp);
+});
+
+test("Edit and View mark what is shown: Find or Go to line, the Waveform or Messages tab", async () => {
+  const checked = (menu) => {
+    mouse(qa("#menubar .menu-top").find((b) => b.textContent === menu), "mousedown", 0, 0);
+    const r = qa("#menubar .menu-pop:not([hidden]) button.checked").map((b) => b.dataset.act);
+    mouse(document.body, "mousedown", 0, 500);
+    return r;
+  };
+  eq(checked("Edit"), [], "the bar closed: nothing");
+  key("f", document.body, { ctrlKey: true });
+  eq(checked("Edit"), ["find"]);
+  key("g", document.body, { ctrlKey: true });
+  eq(checked("Edit"), ["goto"]);
+  key("Escape", q("#goto-input"));
+  eq(checked("Edit"), [], "closed again");
+  showTab("messages");
+  eq(checked("View"), ["tab-messages"]);
+  showTab("wave");
+  eq(checked("View"), ["tab-wave"]);
+  // Chosen from the menu: the check follows.
+  mouse(qa("#menubar .menu-top").find((b) => b.textContent === "View"), "mousedown", 0, 0);
+  click(q('[data-act="tab-messages"]'));
+  await sleep(20);
+  eq(checked("View"), ["tab-messages"], "after choosing Messages");
+  showTab("wave");
 });
 
 test("find stays on a new source: matches found again", async () => {

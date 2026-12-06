@@ -357,7 +357,8 @@ function renderSource(keepScroll) {
   box.appendChild(frag);
   if (keepScroll) box.scrollTop = top;
   markSelectedInSource();
-  if (!$("find-bar").hidden) findUpdate(!keepScroll);
+  if (findMode === "find") findUpdate(!keepScroll);
+  else if (findMode === "line") $("goto-range").textContent = `1–${$("source").querySelectorAll(".ln").length}`;
 }
 
 function highlight(line, inBlock) {
@@ -588,16 +589,42 @@ function findStep(d) {
   find.idx = (find.idx + d + n) % n;
   findShow(true);
 }
+/// What the source's bar is open for: "find" text, a "line" to go to, or null (closed).
+let findMode = null;
 function openFind(text) {
+  findMode = "find";
   $("find-bar").hidden = false;
+  $("find-bar").classList.remove("line");
   const inp = $("find-input");
   if (text != null) inp.value = text;
   inp.focus();
   inp.select();
   findUpdate(true);
 }
+/// The bar for a line number: its own box, so the text being found stays as it was.
+function openGoto() {
+  findMode = "line";
+  $("find-bar").hidden = false;
+  $("find-bar").classList.add("line");
+  findHl.all.clear();
+  findHl.cur.clear();
+  const last = $("source").querySelectorAll(".ln").length;
+  $("goto-range").textContent = last ? `1–${last}` : "";
+  const inp = $("goto-input");
+  inp.focus();
+  inp.select();
+}
+$("goto-input").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); closeFind(); return; }
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  const n = parseInt(e.target.value.trim().replace(/^:/, ""), 10);
+  if (n > 0) goToLine(n);
+});
 function closeFind() {
+  findMode = null;
   $("find-bar").hidden = true;
+  $("find-bar").classList.remove("line");
   findHl.all.clear();
   findHl.cur.clear();
 }
@@ -632,9 +659,7 @@ document.addEventListener("keydown", (e) => {
     openFind(picked);
   } else if (k === "g") {
     e.preventDefault();
-    openFind(":");
-    const inp = $("find-input");
-    inp.setSelectionRange(1, 1);
+    openGoto();
   }
 });
 // A double-click on a Signal adds it to the waveform; on a Module's name goes to where it is
@@ -1468,6 +1493,10 @@ function openMenu(m) {
   closeMenus();
   m.classList.add("open");
   for (const k of ["undo", "redo"]) { const b = m.querySelector(`[data-act="${k}"]`); if (b) b.disabled = $(`btn-${k}`).disabled; }
+  // A check by what is shown now: the bottom pane's tab, the source bar's use.
+  const msgs = $("wave-pane").classList.contains("messages");
+  const on = { "tab-wave": !msgs, "tab-messages": msgs, find: findMode === "find", goto: findMode === "line" };
+  for (const b of m.querySelectorAll("button.check")) b.classList.toggle("checked", !!on[b.dataset.act]);
   const pop = m.querySelector(".menu-pop"), r = m.getBoundingClientRect();
   pop.hidden = false;
   placeInWindow(pop, r.left, r.bottom);
@@ -1486,7 +1515,7 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && menus.so
 const menuActs = {
   undo, redo,
   find: () => openFind(null),
-  goto: () => openFind(":"),
+  goto: openGoto,
   "tab-wave": () => showTab("wave"),
   "tab-messages": () => showTab("messages"),
 };

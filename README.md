@@ -98,7 +98,8 @@ Loading another file the same way switches to it.
 
 **Menu bar.** **File**: Open… (Ctrl+O), Load wave…, Reload wave, Save session… (Ctrl+S).
 **Edit**: Undo, Redo, Find in source (Ctrl+F), Go to line (Ctrl+G). **View**: Source values, the
-three syncs (below), the Waveform or Messages tab. **Tools**: Scope bindings…, Settings…. The
+three syncs (below), the Waveform or Messages tab. A check marks what is shown: the tab, and
+Find or Go to line while its box is open. **Tools**: Scope bindings…, Settings…. The
 **Radix** stays on the bar beside them.
 
 **Hierarchy and source**
@@ -132,7 +133,8 @@ three syncs (below), the Waveform or Messages tab. **Tools**: Scope bindings…,
 - **Find in the source**: **Ctrl+F** (the text selected in the source, if any, is filled in);
   Enter / Shift+Enter for the next and previous match, **Aa** for case, **word** for whole
   words, Esc to close. The values printed in the source are not searched.
-- **Go to a line**: **Ctrl+G**, or type `:123` in the find box.
+- **Go to a line**: **Ctrl+G** opens a box for the line number (the text being found stays in
+  the find box), or type `:123` in the find box.
 - **Module names** in the source (blue, dotted underline): a double-click goes to where that
   Module is instantiated; if it is instantiated in more than one place, the places are listed in
   **Messages** to choose from and the first is shown. **Instance names** (green): a
