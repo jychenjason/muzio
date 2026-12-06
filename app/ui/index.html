@@ -8,17 +8,41 @@
 </head>
 <body>
   <header id="toolbar">
-    <button id="btn-open" title="Open Filelist / Waveform File">Open…</button>
-    <button id="btn-load-wave" title="Load a Waveform File (FST or VCD) into the open design, without indexing it again">Load wave…</button>
-    <button id="btn-reload" title="Reload the Waveform File (also automatic when the file changes)">Reload wave</button>
-    <button id="btn-save" title="Save the Session (signals, cursor, markers, bindings)">Save session…</button>
-    <button id="btn-bindings" title="Scope Binding Rules between the waveform and the design">Bindings…</button>
-    <button id="btn-settings" title="Fonts, layout and version (saved in muzio.rc of the working directory)">Settings…</button>
-    <span class="sep"></span>
-    <label><input type="checkbox" id="sync-cursor" checked /> Cursor sync</label>
-    <label><input type="checkbox" id="sync-selection" checked /> Selection sync</label>
-    <label><input type="checkbox" id="sync-scope" checked /> Scope sync</label>
-    <label title="Print each signal's value at the Cursor next to it in the source"><input type="checkbox" id="opt-annotate" checked /> Values</label>
+    <nav id="menubar">
+      <div class="menu"><button type="button" class="menu-top">File</button>
+        <div class="menu-pop" hidden>
+          <button id="btn-open" title="Open Filelist / Waveform File">Open…<span class="key">Ctrl+O</span></button>
+          <button id="btn-load-wave" title="Load a Waveform File (FST or VCD) into the open design, without indexing it again">Load wave…</button>
+          <button id="btn-reload" title="Reload the Waveform File (also automatic when the file changes)">Reload wave</button>
+          <hr />
+          <button id="btn-save" title="Save the Session (signals, cursor, markers, bindings)">Save session…<span class="key">Ctrl+S</span></button>
+        </div></div>
+      <div class="menu"><button type="button" class="menu-top">Edit</button>
+        <div class="menu-pop" hidden>
+          <button data-act="undo">Undo<span class="key">Ctrl+Z</span></button>
+          <button data-act="redo">Redo<span class="key">Ctrl+Y</span></button>
+          <hr />
+          <button data-act="find">Find in source…<span class="key">Ctrl+F</span></button>
+          <button data-act="goto">Go to line…<span class="key">Ctrl+G</span></button>
+        </div></div>
+      <div class="menu"><button type="button" class="menu-top">View</button>
+        <div class="menu-pop" hidden>
+          <label title="Print each signal's value at the Cursor next to it in the source"><input type="checkbox" id="opt-annotate" checked /> Source values</label>
+          <hr />
+          <label title="The Cursor moved in the waveform updates the source values"><input type="checkbox" id="sync-cursor" checked /> Cursor sync</label>
+          <label title="A signal selected in the source is selected in the waveform, and back"><input type="checkbox" id="sync-selection" checked /> Selection sync</label>
+          <label title="Selecting an Instance shows its source"><input type="checkbox" id="sync-scope" checked /> Scope sync</label>
+          <hr />
+          <button data-act="tab-wave">Waveform</button>
+          <button data-act="tab-messages">Messages</button>
+        </div></div>
+      <div class="menu"><button type="button" class="menu-top">Tools</button>
+        <div class="menu-pop" hidden>
+          <button id="btn-bindings" title="Scope Binding Rules between the waveform and the design">Scope bindings…</button>
+          <hr />
+          <button id="btn-settings" title="Fonts, layout and version (saved in muzio.rc of the working directory)">Settings…</button>
+        </div></div>
+    </nav>
     <span class="sep"></span>
     <label>Radix <select id="radix">
       <option value="hex">hex</option><option value="dec">dec</option>

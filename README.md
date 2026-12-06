@@ -78,15 +78,15 @@ muzio -f run.f -top tb_top -wave sim.fst
 | `-wave <file>` | VCD or FST (also `--wave`, `-ssf`); optional: see **Load wave…** below |
 | `-vtop <map>` | Scope Binding Rules, one `wave_scope design_scope` per line (`#` comments) |
 | `-session <x.muzio>` | reopen a saved Session (design, waveform, rows, cursor, view) |
-| `--version` | print the version (also in the window title and **Settings…**) |
+| `--version` | print the version (also in the window title and **Tools ▸ Settings…**) |
 
-With no options, **Open…** asks for the same things. The first open of a design runs the
+With no options, **File ▸ Open…** asks for the same things. The first open of a design runs the
 indexer and caches its Design Database in `~/.cache/muzio/`; later opens of the same filelist and
 Top reuse it until a source file changes (the app then marks the design **Stale** and offers to
 re-index).
 
 **RTL first, waveform later.** Leave out `-wave` (or the Open dialog's Waveform File) to browse
-the design alone; rows added show `(no data)`. **Load wave…** in the toolbar then loads a VCD or
+the design alone; rows added show `(no data)`. **File ▸ Load wave…** then loads a VCD or
 FST into the open design without indexing it again: the rows shown are read from it, aliases set
 by hand are kept, and **Reload wave** and the reload when the file changes on disk apply to it.
 Loading another file the same way switches to it.
@@ -95,6 +95,11 @@ Loading another file the same way switches to it.
 (default `code -g {file}:{line}`).
 
 ## Use
+
+**Menu bar.** **File**: Open… (Ctrl+O), Load wave…, Reload wave, Save session… (Ctrl+S).
+**Edit**: Undo, Redo, Find in source (Ctrl+F), Go to line (Ctrl+G). **View**: Source values, the
+three syncs (below), the Waveform or Messages tab. **Tools**: Scope bindings…, Settings…. The
+**Radix** stays on the bar beside them.
 
 **Hierarchy and source**
 - Click an Instance to see its source and its Signals; double-click to expand it.
@@ -107,7 +112,7 @@ Loading another file the same way switches to it.
 - Values, in the source and the waveform alike, read as Verilog numbers in the **Radix** chosen:
   `'h1f` (no leading zeros), `'d31`, `'sd-` as `-'sd1`, `'b00011111` (every bit); a 1-bit
   value is its bit (`0`, `1`, `x`, `z`); enum values and aliases show their names. Parameters too.
-- **Selection sync**: a signal selected in the source or Signals list is selected in the
+- **View ▸ Selection sync**: a signal selected in the source or Signals list is selected in the
   waveform, and the other way round. **Scope sync**: selecting an Instance shows its source.
 
 **Finding and moving around**
@@ -194,15 +199,15 @@ that cannot be read yet (an FST still being written) keeps the old data on scree
 **Scope Binding Rules.** Waveform variables are matched to design signals by path. A
 simulator's extra root scope (e.g. Verilator's `TOP.`) is detected on its own. For anything
 else, such as a block-level waveform shown under its Instance in the full design, add a rule in
-**Bindings…**: the dialog lists the waveform's top scopes, and both fields complete names.
+**Tools ▸ Scope bindings…**: the dialog lists the waveform's top scopes, and both fields complete names.
 Signals without data are shown in italics as **Unbound**.
 
 **Layout, fonts and source values.** Every pane border can be dragged (double-click one to
 reset it). Each pane keeps a smallest size: the left column 180 px (the source and waveform
 beside it 360 px), the hierarchy and the Signals list 60 px each, the source 140 px, the
 waveform 140 px, the waveform's name column 100 px and value column 60 px (its waves 200 px),
-the trace list 70 px (the source above it 100 px). **Values** in the toolbar turns the values
-printed in the source on and off. **Settings…** sets the font and size of the hierarchy, the
+the trace list 70 px (the source above it 100 px). **View ▸ Source values** turns the values
+printed in the source on and off. **Tools ▸ Settings…** sets the font and size of the hierarchy, the
 Signals list and the source, and shows the version.
 
 These settings are kept per working directory, in its `muzio.rc`, written when you change one
@@ -239,7 +244,7 @@ rows they join the group there, and dropped below all rows they leave it. Draggi
 the whole group. **Remove from group** on a row's menu takes it out, below the group. A group with
 no rows left goes away. Groups, their names and which are folded are kept in the Session.
 
-**Sessions.** **Save session…** writes the open design, waveform, rules, rows and their groups, Cursor, Markers
+**Sessions.** **File ▸ Save session…** (Ctrl+S) writes the open design, waveform, rules, rows and their groups, Cursor, Markers
 and view to a `.muzio` file; reopen it with `muzio -session x.muzio`.
 
 ## Performance

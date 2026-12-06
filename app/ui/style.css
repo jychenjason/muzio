@@ -21,6 +21,17 @@ button:disabled:hover { border-color: var(--line); }
 #toolbar, #wave-toolbar { min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 8px; padding: 4px 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
 #toolbar > *, #wave-toolbar > * { white-space: nowrap; flex-shrink: 0; }
 /* The open request can be long: it gives way first, cut at the start so the file names show. */
+/* The menu bar: File / Edit / View / Tools, each a list that drops below its name. */
+#menubar { display: flex; gap: 2px; }
+#menubar .menu-top { background: none; border-color: transparent; padding: 2px 10px; }
+#menubar .menu-top:hover, #menubar .menu.open .menu-top { background: var(--sel); border-color: transparent; }
+.menu-pop { position: fixed; z-index: 30; min-width: 220px; padding: 3px 0; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 14px #0008; display: flex; flex-direction: column; }
+.menu-pop[hidden] { display: none; }
+.menu-pop > button, .menu-pop > label { display: flex; align-items: center; gap: 6px; text-align: left; background: none; border: none; border-radius: 0; padding: 4px 14px; cursor: default; white-space: nowrap; }
+.menu-pop > button:not(:disabled):hover, .menu-pop > label:hover { background: var(--sel); }
+.menu-pop > button:not(:has(input)) { padding-left: 33px; }
+.menu-pop .key { margin-left: auto; padding-left: 24px; color: var(--dim); }
+.menu-pop hr { border: none; border-top: 1px solid var(--line); margin: 3px 0; }
 #toolbar > #title { margin-left: auto; color: var(--dim); flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
 #stale { background: #5a4310; padding: 4px 8px; }
 main { display: grid; grid-template-columns: var(--left-w) minmax(0, 1fr); min-height: 0; }

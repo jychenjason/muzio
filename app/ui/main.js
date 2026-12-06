@@ -1459,10 +1459,44 @@ function undoButtons() { $("btn-undo").disabled = !undoStack.length; $("btn-redo
 undoButtons();
 $("btn-undo").onclick = undo;
 $("btn-redo").onclick = redo;
+
+// The menu bar: a click on a name opens its list (below it, kept in the window); while one is
+// open, pointing at another name opens that one. A choice, a click elsewhere or Esc closes it.
+const menus = [...document.querySelectorAll("#menubar .menu")];
+function closeMenus() { for (const m of menus) { m.classList.remove("open"); m.querySelector(".menu-pop").hidden = true; } }
+function openMenu(m) {
+  closeMenus();
+  m.classList.add("open");
+  for (const k of ["undo", "redo"]) { const b = m.querySelector(`[data-act="${k}"]`); if (b) b.disabled = $(`btn-${k}`).disabled; }
+  const pop = m.querySelector(".menu-pop"), r = m.getBoundingClientRect();
+  pop.hidden = false;
+  placeInWindow(pop, r.left, r.bottom);
+}
+for (const m of menus) {
+  const top = m.querySelector(".menu-top");
+  top.addEventListener("mousedown", (e) => { e.stopPropagation(); m.classList.contains("open") ? closeMenus() : openMenu(m); });
+  top.addEventListener("mouseenter", () => { if (menus.some((o) => o.classList.contains("open")) && !m.classList.contains("open")) openMenu(m); });
+  const pop = m.querySelector(".menu-pop");
+  pop.addEventListener("mousedown", (e) => e.stopPropagation());
+  // After the item's own handler (a checkbox toggles first).
+  pop.addEventListener("click", (e) => { if (e.target.closest("button, input")) setTimeout(closeMenus); });
+}
+document.addEventListener("mousedown", closeMenus);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && menus.some((m) => m.classList.contains("open"))) { e.stopPropagation(); closeMenus(); } }, true);
+const menuActs = {
+  undo, redo,
+  find: () => openFind(null),
+  goto: () => openFind(":"),
+  "tab-wave": () => showTab("wave"),
+  "tab-messages": () => showTab("messages"),
+};
+for (const b of document.querySelectorAll("#menubar [data-act]")) b.onclick = () => menuActs[b.dataset.act]();
 document.addEventListener("keydown", (e) => {
   if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || !e.ctrlKey || e.altKey) return;
   const k = e.key.toLowerCase();
-  if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+  if (k === "o" && !e.shiftKey) { e.preventDefault(); $("btn-open").click(); }
+  else if (k === "s" && !e.shiftKey) { e.preventDefault(); $("btn-save").click(); }
+  else if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
   else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); redo(); }
   // Ctrl+C on selected rows, unless text is selected (the source's).
   else if (k === "c" && !e.shiftKey && st.selectedRows.size && !window.getSelection()?.toString()) { e.preventDefault(); copyRows(); }
