@@ -567,6 +567,81 @@ fn trace(app: State<App>, signal: i64, role: muzio_core::trace::Role) -> CmdResu
     })
 }
 
+/// A scope found by name, or an Instance of a Module.
+#[derive(Serialize)]
+struct ScopeHit {
+    id: i64,
+    path: String,
+    kind: String,
+    def_name: Option<String>,
+    /// Where it is: for an Instance, where it is instantiated (in its parent's source).
+    loc: Option<muzio_core::design::Loc>,
+    /// The scope it is in, and that scope's path.
+    parent: Option<i64>,
+    parent_path: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SignalHit {
+    id: i64,
+    path: String,
+    kind: String,
+    direction: Option<String>,
+    ty: String,
+}
+
+#[derive(Serialize)]
+struct FoundView {
+    scopes: Vec<ScopeHit>,
+    signals: Vec<SignalHit>,
+    scope_count: usize,
+    signal_count: usize,
+}
+
+fn scope_hit(db: &muzio_core::DesignDb, s: &muzio_core::design::Scope) -> ScopeHit {
+    ScopeHit {
+        id: s.id,
+        path: s.path.clone(),
+        kind: s.kind.clone(),
+        def_name: s.def_name.clone(),
+        loc: s.loc.clone(),
+        parent: s.parent,
+        parent_path: s.parent.and_then(|p| db.scope(p)).map(|p| p.path.clone()),
+    }
+}
+
+/// Instances, generate blocks, packages and Signals of the whole design whose name matches
+/// `query` (text anywhere; `*` `?` for the whole name; with a `.`, on the path).
+#[tauri::command]
+fn find_names(app: State<App>, query: String, limit: usize) -> CmdResult<FoundView> {
+    with(&app, |l| {
+        let db = &l.session.db;
+        let f = db.find(&query, limit);
+        Ok(FoundView {
+            scopes: f.scopes.iter().map(|s| scope_hit(db, s)).collect(),
+            signals: f
+                .signals
+                .iter()
+                .map(|g| SignalHit { id: g.id, path: g.path.clone(), kind: g.kind.clone(), direction: g.direction.clone(), ty: g.ty.clone() })
+                .collect(),
+            scope_count: f.scope_count,
+            signal_count: f.signal_count,
+        })
+    })
+}
+
+/// The Instances of a Module (interface, program), with where each is instantiated.
+#[tauri::command]
+fn instances_of(app: State<App>, module: String) -> CmdResult<Vec<ScopeHit>> {
+    with(&app, |l| Ok(l.session.db.instances_of(&module).into_iter().map(|s| scope_hit(&l.session.db, s)).collect()))
+}
+
+/// The names of the Modules, interfaces and programs instantiated in the design.
+#[tauri::command]
+fn module_names(app: State<App>) -> CmdResult<Vec<String>> {
+    with(&app, |l| Ok(l.session.db.definitions().into_keys().map(String::from).collect()))
+}
+
 #[tauri::command]
 fn diagnostics(app: State<App>) -> CmdResult<Vec<muzio_core::design::Diagnostic>> {
     with(&app, |l| Ok(l.session.db.diagnostics().to_vec()))
@@ -895,6 +970,9 @@ fn main() {
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
             startup_args,
+            find_names,
+            instances_of,
+            module_names,
             open_design,
             reindex,
             reload_wave,

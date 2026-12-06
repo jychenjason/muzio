@@ -100,6 +100,26 @@ re-index).
 - **Selection sync**: a signal selected in the source or Signals list is selected in the
   waveform, and the other way round. **Scope sync**: selecting an Instance shows its source.
 
+**Finding and moving around**
+- **Find in the design**: the box in the Hierarchy title, Enter. It finds Instances, generate
+  blocks, packages and Signals of the whole design by name: plain text anywhere in the name, `*`
+  and `?` for the whole name, and with a dot the path (`u_dut.r*`). The results are listed in
+  **Messages**: click an Instance to select it, a Signal to go to its declaration (double-click
+  adds it to the waveform). A single result is gone to at once.
+- **Find in the source**: **Ctrl+F** (the text selected in the source, if any, is filled in);
+  Enter / Shift+Enter for the next and previous match, **Aa** for case, **word** for whole
+  words, Esc to close. The values printed in the source are not searched.
+- **Go to a line**: **Ctrl+G**, or type `:123` in the find box.
+- **Module names** in the source are links (blue): a click goes to where that Module is
+  instantiated; if it is instantiated in more than one place, the places are listed in
+  **Messages** to choose from. **Instance names** (green) lead into the Instance.
+
+**Messages**
+- The bottom pane's second tab, next to **Waveform**: the status line's messages, errors, and the
+  lists the commands above produce, with the time of each. Click an entry's line to go there.
+  The tab shows how many results and warnings came while it was hidden. **status messages** off
+  keeps only those; **Clear** empties it.
+
 **Tracing**
 - Select a signal and press **D** (Trace Driver) or **L** (Trace Load), or right-click it.
 - The hit list shows each Final Driver or load with the Port Crossings on the way; writes and

@@ -444,6 +444,48 @@ impl DesignDb {
         None
     }
 
+    /// Instances, generate blocks and packages, and Signals, whose name matches `query` (see
+    /// [`NameQuery`]), each sorted by path; at most `limit` of each, with the full counts.
+    pub fn find(&self, query: &str, limit: usize) -> Found<'_> {
+        let q = NameQuery::new(query);
+        let mut scopes: Vec<&Scope> = self
+            .scopes
+            .values()
+            .filter(|s| !s.path.is_empty() && !matches!(s.kind.as_str(), "interface_port" | "block" | "function" | "task"))
+            .filter(|s| q.matches(&s.name, &s.path))
+            .collect();
+        // Signals, not the elements of unpacked arrays (their array is found instead).
+        let mut signals: Vec<&Signal> =
+            self.signals.values().filter(|g| g.parent.is_none() && q.matches(&g.name, &g.path)).collect();
+        let (scope_count, signal_count) = (scopes.len(), signals.len());
+        scopes.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        signals.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        scopes.truncate(limit);
+        signals.truncate(limit);
+        Found { scopes, signals, scope_count, signal_count }
+    }
+
+    /// The Instances of the Module (or interface, or program) `name`, sorted by path.
+    pub fn instances_of(&self, name: &str) -> Vec<&Scope> {
+        let mut v: Vec<&Scope> = self
+            .scopes
+            .values()
+            .filter(|s| s.def_name.as_deref() == Some(name) && matches!(s.kind.as_str(), "module" | "interface" | "program"))
+            .collect();
+        v.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        v
+    }
+
+    /// The Modules, interfaces and programs instantiated in the design, by name, with where each
+    /// is defined.
+    pub fn definitions(&self) -> std::collections::BTreeMap<&str, Option<&Loc>> {
+        self.scopes
+            .values()
+            .filter(|s| matches!(s.kind.as_str(), "module" | "interface" | "program"))
+            .filter_map(|s| Some((s.def_name.as_deref()?, s.def_loc.as_ref())))
+            .collect()
+    }
+
     /// Source files whose content changed since the database was built (the database is Stale if non-empty).
     /// Whether `path` is one of the design's source files.
     pub fn has_file(&self, path: &str) -> bool {
@@ -468,3 +510,70 @@ fn fnv1a(data: &[u8]) -> String {
     }
     format!("{h:016x}")
 }
+
+/// What [`DesignDb::find`] found.
+#[derive(Debug, Serialize)]
+pub struct Found<'a> {
+    pub scopes: Vec<&'a Scope>,
+    pub signals: Vec<&'a Signal>,
+    /// How many matched, before the limit.
+    pub scope_count: usize,
+    pub signal_count: usize,
+}
+
+/// A name to look for, case ignored. Plain text matches anywhere in the name; with `*` or `?` the
+/// whole name must match. A query with a `.` is matched against the Hierarchical Path instead
+/// (`u_dut.*` finds what is directly inside any `u_dut`, `*.u_dut.*` too).
+pub struct NameQuery {
+    text: String,
+    glob: Option<Vec<char>>,
+    on_path: bool,
+}
+
+impl NameQuery {
+    pub fn new(query: &str) -> Self {
+        let text = query.trim().to_lowercase();
+        let glob = text.contains(['*', '?']).then(|| text.chars().collect());
+        let on_path = text.contains('.');
+        Self { text, glob, on_path }
+    }
+
+    pub fn matches(&self, name: &str, path: &str) -> bool {
+        if self.text.is_empty() {
+            return false;
+        }
+        let subject = if self.on_path { path } else { name }.to_lowercase();
+        match &self.glob {
+            None => subject.contains(&self.text),
+            // A glob on a path may start anywhere in it, at a segment boundary.
+            Some(g) if self.on_path => {
+                let s: Vec<char> = subject.chars().collect();
+                (0..s.len()).filter(|&i| i == 0 || s[i - 1] == '.').any(|i| glob(g, &s[i..]))
+            }
+            Some(g) => glob(g, &subject.chars().collect::<Vec<_>>()),
+        }
+    }
+}
+
+/// `*` (any run) and `?` (one character) against the whole of `s`.
+fn glob(p: &[char], s: &[char]) -> bool {
+    let (mut pi, mut si, mut star, mut mark) = (0, 0, None, 0);
+    while si < s.len() {
+        if pi < p.len() && (p[pi] == '?' || p[pi] == s[si]) {
+            pi += 1;
+            si += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            mark = si;
+            pi += 1;
+        } else if let Some(st) = star {
+            pi = st + 1;
+            mark += 1;
+            si = mark;
+        } else {
+            return false;
+        }
+    }
+    p[pi..].iter().all(|&c| c == '*')
+}
+

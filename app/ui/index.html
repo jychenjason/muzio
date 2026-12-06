@@ -30,7 +30,8 @@
   </div>
   <main>
     <section id="left">
-      <div class="pane-title">Hierarchy</div>
+      <div class="pane-title" id="hier-title">Hierarchy
+        <input id="hier-find" placeholder="find instance / signal (Enter)" spellcheck="false" title="Names in the whole design: text anywhere in the name; * and ? match the whole name; with a dot, the path (u_dut.r*). Results in Messages." /></div>
       <div id="tree" class="drop-rtl"></div>
       <div class="pane-title" id="signals-title"><div class="splitter row" data-var="--tree-h" data-dir="1" title="Drag to resize; double-click to reset"></div>Signals <span id="signals-scope"></span> <span id="signals-count"></span>
         <button type="button" id="sig-kinds" class="pane-menu" title="Which kinds of signals to list">All ▾</button></div>
@@ -41,6 +42,14 @@
     <section id="source-pane" class="drop-rtl">
       <div class="pane-title"><span id="source-title">Source</span>
         <button id="btn-editor" title="Open in external editor ($MUZIO_EDITOR)">Open in editor</button></div>
+      <div id="find-bar" hidden>
+        <input id="find-input" placeholder="find in source (Enter, Shift+Enter); :line to go to a line" spellcheck="false" />
+        <span id="find-count"></span>
+        <button id="find-prev" title="Previous (Shift+Enter)">▲</button><button id="find-next" title="Next (Enter)">▼</button>
+        <label title="Match case"><input type="checkbox" id="find-case" /> Aa</label>
+        <label title="Whole word"><input type="checkbox" id="find-word" /> word</label>
+        <button id="find-close" title="Close (Esc)">✕</button>
+      </div>
       <div id="source"></div>
       <div id="trace-panel" hidden>
         <div class="splitter row" data-var="--trace-h" data-dir="-1" title="Drag to resize; double-click to reset"></div>
@@ -51,6 +60,15 @@
   </main>
   <section id="wave-pane">
     <div class="splitter row" data-var="--wave-h" data-dir="-1" title="Drag to resize; double-click to reset"></div>
+    <div id="bottom-tabs">
+      <button type="button" class="tab active" data-tab="wave">Waveform</button>
+      <button type="button" class="tab" data-tab="messages">Messages <span id="msg-unread"></span></button>
+    </div>
+    <div id="msg-view">
+      <div id="msg-toolbar"><button id="msg-clear" title="Remove all messages">Clear</button>
+        <label title="Also log the status line's messages (opening, adding signals…)"><input type="checkbox" id="msg-info" checked /> status messages</label></div>
+      <div id="msg-list"></div>
+    </div>
     <div id="wave-toolbar">
       <button id="zoom-in">＋</button><button id="zoom-out">－</button><button id="zoom-fit">Fit</button>
       <span class="sep"></span>

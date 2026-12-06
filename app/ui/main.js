@@ -11,6 +11,8 @@ const st = {
   scope: null, // selected scope id
   source: null, // {instance, file, line, text, module, scope_path}
   names: new Map(), // identifier -> signal id, for the source shown
+  insts: new Map(), // identifier -> [child Instance nodes], for the source shown
+  modules: new Set(), // names of the Modules (interfaces, programs) the design instantiates
   ann: new Map(), // identifier -> value text at the Cursor
   selected: null, // selected signal id
   cursor: 0,
@@ -21,11 +23,78 @@ const st = {
 };
 
 // ---------- status / errors ----------
-function status(msg) { $("status-msg").textContent = msg; }
+/// The status line; also logged in Messages (level info) unless `log` is false.
+function status(msg, log = true) {
+  $("status-msg").textContent = msg;
+  if (log) logMsg(msg);
+}
 async function call(cmd, args) {
   try { return await invoke(cmd, args); }
-  catch (e) { status(`${cmd}: ${e}`); throw e; }
+  catch (e) { $("status-msg").textContent = `${cmd}: ${e}`; logMsg(`${cmd}: ${e}`, { level: "error" }); throw e; }
 }
+
+// ---------- Messages: the log shown in the bottom pane's second tab ----------
+// An entry has a level (info: status messages; result: answers to a request, e.g. what a search
+// found; warn; error) and may list items to click (each goes somewhere).
+const MSG_MAX = 1000;
+let unread = 0;
+/// Shows the bottom pane's tab `name`: "wave" or "messages".
+function showTab(name) {
+  const msgs = name === "messages";
+  $("wave-pane").classList.toggle("messages", msgs);
+  for (const b of document.querySelectorAll("#bottom-tabs .tab")) b.classList.toggle("active", b.dataset.tab === name);
+  if (msgs) { unread = 0; $("msg-unread").textContent = ""; }
+  else viewChanged(); // the canvas had no size while hidden
+}
+const messagesShown = () => $("wave-pane").classList.contains("messages");
+for (const b of document.querySelectorAll("#bottom-tabs .tab")) b.onclick = () => showTab(b.dataset.tab);
+
+/// Adds an entry: `items` are [{kind, label, detail, act, dbl}] to click; `show` brings the tab up.
+function logMsg(text, { level = "info", items = null, show = false } = {}) {
+  const list = $("msg-list");
+  if (!list) return null;
+  if (level === "info" && !$("msg-info").checked) return null;
+  const last = list.lastElementChild;
+  // The same message again: counted on the last entry.
+  if (!items && last && last.dataset.text === text && last.dataset.level === level) {
+    const n = Number(last.dataset.times || 1) + 1;
+    last.dataset.times = n;
+    last.querySelector(".times").textContent = `×${n}`;
+    return last;
+  }
+  const el = document.createElement("div");
+  el.className = `msg ${level}`;
+  el.dataset.text = text;
+  el.dataset.level = level;
+  const time = new Date().toTimeString().slice(0, 8);
+  el.innerHTML = `<span class="time">${time}</span><span class="text">${esc(text)}</span><span class="times"></span>`;
+  if (items?.length) {
+    const box = document.createElement("div");
+    box.className = "msg-items";
+    for (const it of items) {
+      const h = document.createElement("div");
+      h.className = "hit";
+      h.innerHTML = `<span class="k">${esc(it.kind ?? "")}</span><span class="tx">${esc(it.label)}</span><span class="pth">${esc(it.detail ?? "")}</span>`;
+      if (it.title) h.title = it.title;
+      h.onclick = () => {
+        list.querySelectorAll(".hit.active").forEach((x) => x.classList.remove("active"));
+        h.classList.add("active");
+        it.act?.();
+      };
+      if (it.dbl) h.ondblclick = it.dbl;
+      box.appendChild(h);
+    }
+    el.appendChild(box);
+  }
+  const atEnd = list.scrollTop + list.clientHeight >= list.scrollHeight - 4;
+  list.appendChild(el);
+  while (list.children.length > MSG_MAX) list.firstElementChild.remove();
+  if (atEnd || show) el.scrollIntoView({ block: "nearest" });
+  if (show) showTab("messages");
+  else if (level !== "info" && !messagesShown()) $("msg-unread").textContent = ++unread;
+  return el;
+}
+$("msg-clear").onclick = () => { $("msg-list").innerHTML = ""; unread = 0; $("msg-unread").textContent = ""; };
 
 // ---------- open ----------
 async function openDesign(req) {
@@ -47,6 +116,7 @@ function afterOpen(req) {
   $("diag-link").textContent = i.errors + i.warnings ? `${i.errors} error(s), ${i.warnings} warning(s)` : "";
   st.view = { t0: 0, t1: Math.max(1, i.end_time) };
   st.cursor = Math.min(st.cursor, i.end_time);
+  invoke("module_names").then((m) => { st.modules = new Set(m); if (st.source) renderSource(true); }).catch(() => {});
   renderTree();
   status(`Loaded. End time ${fmtTime(i.end_time)}` + (i.auto_rules.length ? `; binding root offset ${i.auto_rules.map(r => r.wave_scope + "→" + r.design_scope).join(", ")}` : ""));
 }
@@ -183,6 +253,7 @@ async function showSource(scopeId, line) {
   // Names of the Signals visible in this Instance's source (own + generate blocks).
   if (changed) {
     st.names = new Map();
+    st.insts = new Map();
     await collectNames(src.instance);
   }
   await refreshAnnotations(false);
@@ -193,7 +264,14 @@ async function showSource(scopeId, line) {
 async function collectNames(scopeId) {
   const kids = await call("children", { scope: scopeId });
   for (const g of kids.signals) if (!st.names.has(g.name)) st.names.set(g.name, g.id);
-  for (const s of kids.scopes) if (s.kind === "generate") await collectNames(s.id);
+  for (const s of kids.scopes) {
+    if (s.kind === "generate") await collectNames(s.id);
+    // Instances made here (in a generate loop, one per iteration).
+    else if (["module", "interface", "program"].includes(s.kind)) {
+      if (!st.insts.has(s.name)) st.insts.set(s.name, []);
+      st.insts.get(s.name).push(s);
+    }
+  }
 }
 
 async function refreshAnnotations(render = true) {
@@ -225,6 +303,7 @@ function renderSource(keepScroll) {
   box.appendChild(frag);
   if (keepScroll) box.scrollTop = top;
   markSelectedInSource();
+  if (!$("find-bar").hidden) findUpdate(!keepScroll);
 }
 
 function highlight(line, inBlock) {
@@ -256,7 +335,9 @@ function highlight(line, inBlock) {
           const els = [...st.ann.keys()].filter((k) => k.startsWith(w + "["));
           if (els.length) html += `<span class="ann">{${els.map((k) => esc(st.ann.get(k))).join(",")}}</span>`;
         }
-      } else html += w;
+      } else if (!/\.\s*$/.test(line.slice(0, i)) && st.insts.has(w)) html += `<span class="inst" data-inst="${w}">${w}</span>`;
+      else if (!/\.\s*$/.test(line.slice(0, i)) && st.modules.has(w)) html += `<span class="mod" data-module="${w}">${w}</span>`;
+      else html += w;
       i += w.length;
       continue;
     }
@@ -286,8 +367,216 @@ $("source").addEventListener("mousedown", (e) => {
   if (sid) { e.preventDefault(); startDrag(e, { kind: "signal", signal: Number(sid), label: e.target.textContent }); }
 });
 $("source").addEventListener("click", (e) => {
-  const sid = e.target.dataset?.signal;
-  if (sid) selectSignal(Number(sid), "rtl");
+  const d = e.target.dataset ?? {};
+  if (d.signal) selectSignal(Number(d.signal), "rtl");
+  else if (d.module) showInstancesOf(d.module);
+  else if (d.inst) enterInstance(d.inst);
+});
+
+// ---------- Modules and Instances named in the source ----------
+/// Shows a scope's source at `line`, with the scope selected in the hierarchy and its Signals.
+async function showScopeAt(scopeId, path, line) {
+  const id = (path ? await revealScope(path) : null) ?? scopeId;
+  for (const n of treeNodes.values()) n.el.classList.toggle("selected", n.node.id === id);
+  st.scope = id;
+  const kids = await call("children", { scope: id });
+  renderSignals(kids.signals, treeNodes.get(id)?.node);
+  await showSource(scopeId, line);
+}
+/// The source line where Instance `h` (from instances_of) is instantiated.
+async function goToInstantiation(h) {
+  await showScopeAt(h.parent, h.parent_path, h.loc?.line);
+  status(`${h.path}: instantiated at ${h.loc ? `${basename(h.loc.file)}:${h.loc.line}` : "?"} in ${h.parent_path}`, false);
+}
+/// A click on a Module's name: where it is instantiated. One place: there; more: listed in
+/// Messages to choose from.
+async function showInstancesOf(module) {
+  const all = await call("instances_of", { module });
+  // A Top is not instantiated in the design.
+  const list = all.filter((h) => h.parent_path);
+  if (!list.length) {
+    logMsg(all.length ? `${module} is a Top: it is not instantiated in another Module` : `${module} is not instantiated in the design`, { level: "warn", show: true });
+    return;
+  }
+  const items = list.map((h) => ({
+    kind: h.kind, label: h.path, detail: h.loc ? `${basename(h.loc.file)}:${h.loc.line}` : "",
+    title: `Instantiated in ${h.parent_path}${h.loc ? ` at ${h.loc.file}:${h.loc.line}` : ""}`,
+    act: () => goToInstantiation(h),
+  }));
+  if (list.length === 1) {
+    logMsg(`${module}: instantiated once`, { level: "result", items });
+    await goToInstantiation(list[0]);
+  } else {
+    logMsg(`${module}: instantiated in ${list.length} places; click one to go there`, { level: "result", items, show: true });
+    status(`${module}: ${list.length} Instances, listed in Messages`, false);
+  }
+}
+/// A click on an Instance's name in its parent's source: into the Instance (if a generate loop
+/// makes several, they are listed to choose from).
+async function enterInstance(name) {
+  const list = st.insts.get(name) ?? [];
+  const go = async (n) => { const id = await revealScope(n.path); if (id != null) await selectScope(id); };
+  if (list.length === 1) return go(list[0]);
+  logMsg(`${name}: ${list.length} Instances (one per generate iteration); click one to open it`, {
+    level: "result", show: true,
+    items: list.map((n) => ({ kind: n.kind, label: n.path, detail: n.def_name ?? "", act: () => go(n) })),
+  });
+}
+
+// ---------- finding names in the whole design ----------
+const FIND_LIMIT = 200;
+async function findNames(query) {
+  query = query.trim();
+  if (!query) return;
+  const f = await call("find_names", { query, limit: FIND_LIMIT });
+  const items = [
+    ...f.scopes.map((h) => ({
+      kind: h.kind === "generate" ? "generate" : h.kind, label: h.path, detail: h.def_name ?? "",
+      act: async () => { const id = await revealScope(h.path); if (id != null) await selectScope(id); },
+    })),
+    ...f.signals.map((g) => ({
+      kind: g.kind === "parameter" ? "param" : g.direction ?? "signal", label: g.path, detail: g.ty,
+      title: "Click: go to its declaration. Double-click: add it to the waveform.",
+      act: () => jumpToSignal(g.id), dbl: () => addSignal(g.id),
+    })),
+  ];
+  const more = (n, shown) => (n > shown ? ` (first ${shown} shown)` : "");
+  const text = `Find "${query}": ${f.scope_count} scope(s)${more(f.scope_count, f.scopes.length)}, ${f.signal_count} signal(s)${more(f.signal_count, f.signals.length)}`;
+  if (!items.length) { logMsg(text, { level: "warn" }); status(`Nothing named like "${query}"`, false); return; }
+  logMsg(text, { level: "result", items, show: items.length > 1 });
+  status(text, false);
+  if (items.length === 1) items[0].act();
+}
+$("hier-find").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") findNames(e.target.value);
+  if (e.key === "Escape") e.target.value = "";
+});
+
+// ---------- find in the source, go to a line ----------
+// Matches are shown with the CSS Custom Highlight API: they may span the syntax colouring's
+// elements; the values printed in the source are not searched.
+const find = { ranges: [], idx: -1 };
+// The same two Highlights all along, emptied and filled: WebKitGTK leaves old matches painted
+// when a Highlight is replaced by a new one.
+const findHl = { all: new Highlight(), cur: new Highlight() };
+CSS.highlights.set("find", findHl.all);
+CSS.highlights.set("find-cur", findHl.cur);
+/// The text of a source line's code and, for each character, its text node and offset.
+function lineText(code) {
+  const nodes = [];
+  let text = "";
+  const walk = document.createTreeWalker(code, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.parentElement.closest(".ann") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) { nodes.push([n, text.length]); text += n.data; }
+  return { text, nodes };
+}
+function rangeIn(nodes, a, b) {
+  const at = (k, end) => {
+    for (let i = nodes.length - 1; i >= 0; i--) {
+      const [n, off] = nodes[i];
+      if (k > off || (k === off && !end) || i === 0) return [n, Math.min(k - off, n.data.length)];
+    }
+  };
+  const r = new Range();
+  r.setStart(...at(a, false));
+  r.setEnd(...at(b, true));
+  return r;
+}
+function findRegex() {
+  const q = $("find-input").value;
+  if (!q || /^:\d*$/.test(q)) return null;
+  const body = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp($("find-word").checked ? `\\b${body}\\b` : body, $("find-case").checked ? "g" : "gi");
+}
+/// Finds the matches again (after typing, or a new source); `jump`: show the current one.
+function findUpdate(jump) {
+  const re = findRegex();
+  find.ranges = [];
+  if (re) {
+    for (const ln of $("source").querySelectorAll(".ln")) {
+      const code = ln.lastElementChild;
+      const { text, nodes } = lineText(code);
+      if (!nodes.length) continue;
+      for (const m of text.matchAll(re)) if (m[0].length) find.ranges.push(rangeIn(nodes, m.index, m.index + m[0].length));
+    }
+  }
+  if (find.idx >= find.ranges.length) find.idx = find.ranges.length - 1;
+  if (jump && find.ranges.length) {
+    // The first match from the line shown at the top (or the highlighted line).
+    const from = Number($("source").querySelector(".ln.hl")?.dataset.line ?? 0);
+    const i = find.ranges.findIndex((r) => Number(r.startContainer.parentElement.closest(".ln").dataset.line) >= from);
+    find.idx = i < 0 ? 0 : i;
+  }
+  findShow(jump);
+}
+function findShow(scroll) {
+  findHl.all.clear();
+  findHl.cur.clear();
+  const n = find.ranges.length, q = $("find-input").value;
+  $("find-count").textContent = !q || /^:/.test(q) ? "" : n ? `${find.idx + 1}/${n}` : "no match";
+  $("find-count").classList.toggle("none", !!q && !/^:/.test(q) && !n);
+  if (!n || $("find-bar").hidden) return;
+  for (const r of find.ranges) findHl.all.add(r);
+  const cur = find.ranges[find.idx];
+  if (!cur) return;
+  findHl.cur.add(cur);
+  if (scroll) cur.startContainer.parentElement.closest(".ln").scrollIntoView({ block: "center" });
+}
+function findStep(d) {
+  const n = find.ranges.length;
+  if (!n) return;
+  find.idx = (find.idx + d + n) % n;
+  findShow(true);
+}
+function openFind(text) {
+  $("find-bar").hidden = false;
+  const inp = $("find-input");
+  if (text != null) inp.value = text;
+  inp.focus();
+  inp.select();
+  findUpdate(true);
+}
+function closeFind() {
+  $("find-bar").hidden = true;
+  findHl.all.clear();
+  findHl.cur.clear();
+}
+$("find-input").addEventListener("input", () => findUpdate(true));
+$("find-input").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); closeFind(); return; }
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  const m = /^:(\d+)$/.exec(e.target.value.trim());
+  if (m) { goToLine(Number(m[1])); return; }
+  findStep(e.shiftKey ? -1 : 1);
+});
+for (const id of ["find-case", "find-word"]) $(id).onchange = () => findUpdate(true);
+$("find-next").onclick = () => findStep(1);
+$("find-prev").onclick = () => findStep(-1);
+$("find-close").onclick = closeFind;
+function goToLine(n) {
+  const last = $("source").querySelectorAll(".ln").length;
+  if (!last) return;
+  n = Math.max(1, Math.min(last, n));
+  scrollToLine(n);
+  status(`Line ${n}`, false);
+}
+document.addEventListener("keydown", (e) => {
+  if (!e.ctrlKey || e.shiftKey || e.altKey) return;
+  const k = e.key.toLowerCase();
+  if (k === "f") {
+    e.preventDefault();
+    // The text selected in the source, if any, is what to find.
+    const sel = window.getSelection();
+    const picked = sel && !sel.isCollapsed && $("source").contains(sel.anchorNode) ? sel.toString().split("\n")[0] : null;
+    openFind(picked);
+  } else if (k === "g") {
+    e.preventDefault();
+    openFind(":");
+    const inp = $("find-input");
+    inp.setSelectionRange(1, 1);
+  }
 });
 $("source").addEventListener("dblclick", (e) => {
   const sid = e.target.dataset?.signal;
