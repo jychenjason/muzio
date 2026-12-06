@@ -16,6 +16,8 @@
           <button id="btn-reload" title="Reload the Waveform File (also automatic when the file changes)">Reload wave</button>
           <hr />
           <button id="btn-save" title="Save the Session (signals, cursor, markers, bindings)">Save session…<span class="key">Ctrl+S</span></button>
+          <hr />
+          <button id="btn-exit" title="Close muzio (asks first)">Exit<span class="key">Ctrl+Q</span></button>
         </div></div>
       <div class="menu"><button type="button" class="menu-top">Edit</button>
         <div class="menu-pop" hidden>
@@ -174,6 +176,13 @@
         <button type="button" id="alias-clear">Clear</button>
       </div>
       <menu><button value="cancel">Cancel</button><button value="ok" id="alias-ok">Apply</button></menu>
+    </form>
+  </dialog>
+  <dialog id="exit-dialog">
+    <form method="dialog">
+      <h3>Exit muzio?</h3>
+      <p>The rows, Cursor and Markers are not kept unless saved (File ▸ Save session…).</p>
+      <menu><button value="cancel" id="exit-cancel" formnovalidate>Cancel</button><button value="exit" id="exit-ok" autofocus>Exit</button></menu>
     </form>
   </dialog>
   <dialog id="name-dialog">

@@ -1486,6 +1486,23 @@ undoButtons();
 $("btn-undo").onclick = undo;
 $("btn-redo").onclick = redo;
 
+// Exit: File > Exit, Ctrl+Q and the window's X all ask first. Exit is the default (Enter), Esc or
+// Cancel stays.
+function askExit() {
+  const d = $("exit-dialog");
+  if (d.open) return;
+  closeMenus();
+  d.returnValue = "";
+  d.showModal();
+  $("exit-ok").focus();
+}
+/// The backend's side: told the question is asked (else it closes on its own), and the exit.
+function closePrompt() { return invoke("close_prompt"); }
+function exitApp() { return invoke("exit_app"); }
+$("exit-dialog").addEventListener("close", () => { if ($("exit-dialog").returnValue === "exit") exitApp(); });
+$("btn-exit").onclick = askExit;
+window.__TAURI__.event.listen("close-requested", () => { closePrompt(); askExit(); });
+
 // The menu bar: a click on a name opens its list (below it, kept in the window); while one is
 // open, pointing at another name opens that one. A choice, a click elsewhere or Esc closes it.
 const menus = [...document.querySelectorAll("#menubar .menu")];
@@ -1526,6 +1543,7 @@ document.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (k === "o" && !e.shiftKey) { e.preventDefault(); $("btn-open").click(); }
   else if (k === "s" && !e.shiftKey) { e.preventDefault(); $("btn-save").click(); }
+  else if (k === "q" && !e.shiftKey) { e.preventDefault(); askExit(); }
   else if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
   else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); redo(); }
   // Ctrl+C on selected rows, unless text is selected (the source's).

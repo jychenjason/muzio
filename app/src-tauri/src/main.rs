@@ -1077,6 +1077,21 @@ fn ui_test_report(passed: u32, failed: u32, log: Vec<String>) {
     std::process::exit(if failed > 0 { 1 } else { 0 });
 }
 
+/// Set when the UI has taken a close request (it asks the user); else the window closes on its own.
+static CLOSE_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The UI has the close request: it asks the user whether to exit.
+#[tauri::command]
+fn close_prompt() {
+    CLOSE_ASKED.store(true, Ordering::SeqCst);
+}
+
+/// Exits, as the user confirmed.
+#[tauri::command]
+fn exit_app(app: AppHandle) {
+    app.exit(0);
+}
+
 fn main() {
     if std::env::args().skip(1).any(|a| a == "--version" || a == "-V") {
         println!("muzio {VERSION}");
@@ -1103,6 +1118,22 @@ fn main() {
                 }
             }
             Ok(())
+        })
+        .on_window_event(|w, e| {
+            // The window's X: the UI asks first, as File > Exit. A UI that does not answer (hung)
+            // does not keep the window open: it closes after 2 s.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = e {
+                api.prevent_close();
+                CLOSE_ASKED.store(false, Ordering::SeqCst);
+                let _ = w.emit("close-requested", ());
+                let app = w.app_handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    if !CLOSE_ASKED.load(Ordering::SeqCst) {
+                        app.exit(0);
+                    }
+                });
+            }
         })
         .manage(App::default())
         .invoke_handler(tauri::generate_handler![
@@ -1154,7 +1185,9 @@ fn main() {
             save_rc,
             font_families,
             filelist_modules,
-            ui_test_report
+            ui_test_report,
+            close_prompt,
+            exit_app
         ])
         .run(tauri::generate_context!())
         .expect("error while running muzio");

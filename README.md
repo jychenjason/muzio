@@ -96,7 +96,8 @@ Loading another file the same way switches to it.
 
 ## Use
 
-**Menu bar.** **File**: Open… (Ctrl+O), Load wave…, Reload wave, Save session… (Ctrl+S).
+**Menu bar.** **File**: Open… (Ctrl+O), Load wave…, Reload wave, Save session… (Ctrl+S), Exit
+(Ctrl+Q; asks first, as the window's close button does).
 **Edit**: Undo, Redo, Find in source (Ctrl+F), Go to line (Ctrl+G). **View**: Source values, the
 three syncs (below), the Waveform or Messages tab. A check marks what is shown: the tab, and
 Find or Go to line while its box is open. **Tools**: Scope bindings…, Settings…. The
