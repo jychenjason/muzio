@@ -94,6 +94,11 @@ _Avoid_: bookmark
 Names shown for a Signal's values instead of numbers, such as the states of an FSM kept in parameters.
 _Avoid_: value map, mnemonic
 
+**Group**:
+A named set of waveform rows, shown together under a header that can be folded. A row is in at
+most one group; a group with no rows left goes away.
+_Avoid_: folder, bundle
+
 **Stale**:
 The state of a Design Database whose source files have changed since it was built.
 _Avoid_: outdated, dirty

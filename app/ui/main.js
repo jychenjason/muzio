@@ -20,7 +20,7 @@ const st = {
   /// Aliases the user set (signal id → [[value, name]]), saved with the session.
   aliases: new Map(),
   view: { t0: 0, t1: 1 },
-  tracks: [], // {row, track, expanded, fields}
+  tracks: [], // {row, track, expanded, fields, group}; a group's rows are next to each other
   selectedRows: new Set(), // track indices
 };
 
@@ -586,13 +586,14 @@ $("source").addEventListener("dblclick", (e) => {
 });
 
 // ---------- selection ----------
-function selectSignal(id, from) {
+/// `rows`: whether the waveform's selected rows become this signal's.
+function selectSignal(id, from, rows = true) {
   st.selected = id;
   if (from === "rtl" || st.sync.selection) {
     markSelectedInSource();
     $("signals").querySelectorAll(".sigrow").forEach((e) => e.classList.toggle("selected", Number(e.dataset.signal) === id));
   }
-  if (from === "wave" || st.sync.selection) {
+  if (rows && (from === "wave" || st.sync.selection)) {
     st.selectedRows = new Set(st.tracks.map((t, i) => (t.row.id === id ? i : -1)).filter((i) => i >= 0));
     renderWaveRows();
   }
@@ -751,6 +752,8 @@ async function refetchTracks() {
   try { await refetching; } finally { refetching = null; }
 }
 
+/// A row of a signal (not a group's header nor a struct field).
+const isTrack = (r) => !!(r && r.t && !r.field);
 /// Values at the Cursor for the value column (the Cursor may lie outside the drawn window).
 async function refreshValues() {
   if (!st.tracks.length) return;
@@ -766,10 +769,17 @@ function viewChanged() {
   refetchTimer = setTimeout(refetchTracks, 40);
 }
 
-/// Flattened visible rows: tracks, plus struct fields of expanded tracks.
+/// Flattened visible rows: a header for each group, tracks (not those of a collapsed group), plus
+/// struct fields of expanded tracks.
 function visibleRows() {
   const rows = [];
+  let last = null;
   st.tracks.forEach((t, i) => {
+    if (t.group !== last) {
+      last = t.group;
+      if (t.group) rows.push({ head: t.group, name: t.group.name, changes: [], width: 0 });
+    }
+    if (t.group?.collapsed) return;
     rows.push({ ti: i, name: t.row.path, changes: t.track.changes, width: t.row.width, t });
     if (t.expanded && t.fields) for (const [n, ch] of t.fields) rows.push({ ti: i, field: n, name: n, changes: ch, width: 2 });
   });
@@ -785,6 +795,7 @@ function valueAt(changes, time) {
 /// The names and values columns. Only the rows scrolled into view (and a margin) are made: a
 /// list of thousands of rows would take long to build on every Cursor move.
 let shownRows = [], shownRange = [0, 0];
+let rowAnchor = null; // the track a Shift+click selects from
 function renderWaveRows() {
   shownRows = visibleRows();
   const h = `${shownRows.length * ROW_H}px`;
@@ -806,21 +817,33 @@ function renderRowWindow(force = false) {
   const nf = document.createDocumentFragment(), vf = document.createDocumentFragment();
   for (let i = a; i < b; i++) {
     const r = shownRows[i];
+    if (r.head) { groupRow(r.head, i, nf, vf); continue; }
     const sel = st.selectedRows.has(r.ti) && !r.field;
     const n = document.createElement("div");
-    n.className = "row" + (r.field ? " field" : "") + (sel ? " selected" : "") + (!r.field && !r.t.row.bound ? " nodata" : "");
+    n.className = "row" + (r.field ? " field" : "") + (r.t.group ? " ingroup" : "") + (sel ? " selected" : "") + (!r.field && !r.t.row.bound ? " nodata" : "");
     n.dataset.i = i;
     n.style.top = `${i * ROW_H}px`;
     const twist = !r.field && r.t.row.is_struct ? `<span class="twist">${r.t.expanded ? "▾" : "▸"}</span>` : "";
     n.innerHTML = twist + esc(r.field ? `.${r.name}` : r.name) + (!r.field && !r.t.row.bound ? " (no data)" : "");
     n.title = r.field ? r.name : `${r.t.row.path}${r.t.track.wave_path && r.t.track.wave_path !== r.t.row.path ? `\nwave: ${r.t.track.wave_path}` : ""}`;
     if (!r.field) {
-      n.onmousedown = (e) => startDrag(e, { kind: "wave", signal: r.t.row.id, label: r.t.row.path });
+      n.onmousedown = (e) => {
+        // A selected row takes the other selected rows with it.
+        const ts = st.selectedRows.has(r.ti) ? selectedTracks() : [r.t];
+        startDrag(e, { kind: "wave", signal: r.t.row.id, tracks: ts, label: ts.length > 1 ? `${ts.length} rows` : r.t.row.path });
+      };
       n.onclick = (e) => {
         if (e.target.classList.contains("twist")) return toggleStruct(r.ti);
-        if (e.ctrlKey) st.selectedRows.has(r.ti) ? st.selectedRows.delete(r.ti) : st.selectedRows.add(r.ti);
-        else st.selectedRows = new Set([r.ti]);
-        selectSignal(r.t.row.id, "wave");
+        // Ctrl adds or takes away a row, Shift selects the rows from the last one clicked.
+        if (e.shiftKey && rowAnchor != null && st.tracks.includes(rowAnchor)) {
+          const [a, b] = [st.tracks.indexOf(rowAnchor), r.ti].sort((x, y) => x - y);
+          st.selectedRows = new Set(Array.from({ length: b - a + 1 }, (_, k) => a + k));
+        } else if (e.ctrlKey) {
+          st.selectedRows.has(r.ti) ? st.selectedRows.delete(r.ti) : st.selectedRows.add(r.ti);
+          rowAnchor = r.t;
+        } else { st.selectedRows = new Set([r.ti]); rowAnchor = r.t; }
+        selectSignal(r.t.row.id, "wave", !(e.ctrlKey || e.shiftKey));
+        renderWaveRows();
       };
       n.ondblclick = () => jumpToSignal(r.t.row.id);
     }
@@ -832,6 +855,31 @@ function renderRowWindow(force = false) {
     vf.appendChild(v);
   }
   names.replaceChildren(nf); vals.replaceChildren(vf);
+}
+
+/// The header of group `g` at row `i`: a click selects its rows, the arrow folds it.
+function groupRow(g, i, nf, vf) {
+  const members = st.tracks.filter((t) => t.group === g);
+  const sel = members.length && members.every((t) => st.selectedRows.has(st.tracks.indexOf(t)));
+  const n = document.createElement("div");
+  n.className = "row group" + (sel ? " selected" : "");
+  n.dataset.i = i;
+  n.style.top = `${i * ROW_H}px`;
+  n.innerHTML = `<span class="twist">${g.collapsed ? "▸" : "▾"}</span>${esc(g.name)} <span class="count">(${members.length})</span>`;
+  n.title = `Group ${g.name}: ${members.length} rows. Double-click to rename; drag to move.`;
+  n.onmousedown = (e) => { if (!e.target.classList.contains("twist")) startDrag(e, { kind: "wave", group: g, tracks: members, label: `${g.name} (${members.length} rows)` }); };
+  n.onclick = (e) => {
+    if (e.target.classList.contains("twist")) return toggleGroup(g);
+    const idx = members.map((t) => st.tracks.indexOf(t));
+    if (e.ctrlKey) for (const k of idx) st.selectedRows.add(k); else st.selectedRows = new Set(idx);
+    renderWaveRows();
+  };
+  n.ondblclick = (e) => { if (!e.target.classList.contains("twist")) renameGroup(g); };
+  nf.appendChild(n);
+  const v = document.createElement("div");
+  v.className = "row group" + (sel ? " selected" : "");
+  v.style.top = n.style.top;
+  vf.appendChild(v);
 }
 
 async function toggleStruct(ti) {
@@ -862,7 +910,7 @@ const tOf = (x, w) => st.view.t0 + (x / w) * (st.view.t1 - st.view.t0);
 
 function drawLoading(ctx, rows, w, color, firstRow, lastRow) {
   rows.forEach((r, i) => {
-    if (r.field || !r.t.loading || i < firstRow || i > lastRow) return;
+    if (!isTrack(r) || !r.t.loading || i < firstRow || i > lastRow) return;
     const label = `loading ${Math.round((r.t.loading.progress || 0) * 100)}%`;
     const tw = ctx.measureText(label).width;
     const x = r.changes.length ? w - tw - 10 : 10;
@@ -918,6 +966,7 @@ function drawWavesNow() {
   rows.forEach((r, i) => {
     if (i < firstRow || i > lastRow) return;
     const y0 = i * ROW_H + 3, y1 = (i + 1) * ROW_H - 3, ym = (y0 + y1) / 2;
+    if (r.head) { ctx.fillStyle = color("--panel"); ctx.fillRect(0, i * ROW_H, w, ROW_H); return; }
     if (st.selectedRows.has(r.ti) && !r.field) { ctx.fillStyle = color("--sel"); ctx.fillRect(0, i * ROW_H, w, ROW_H); }
     const ch = r.changes;
     if (!ch.length) return;
@@ -1052,7 +1101,7 @@ $("wave-canvas").addEventListener("mousedown", (e) => {
   const r = visibleRows()[row];
   zoomDrag = { x0: e.clientX, t0: t, cursor0: st.cursor, rect: c.getBoundingClientRect(), started: false };
   setCursor(snapTime(t, r));
-  if (r && !r.field) { st.selectedRows = new Set([r.ti]); selectSignal(r.t.row.id, "wave"); }
+  if (isTrack(r)) { st.selectedRows = new Set([r.ti]); selectSignal(r.t.row.id, "wave"); }
 });
 document.addEventListener("mousemove", (e) => {
   const z = zoomDrag;
@@ -1240,6 +1289,7 @@ function findRow(back = false) {
   const cur = st.selectedRows.size ? Math.max(...st.selectedRows) : back ? Infinity : -1;
   const ti = back ? (hits.findLast((i) => i < cur) ?? hits.at(-1)) : (hits.find((i) => i > cur) ?? hits[0]);
   st.selectedRows = new Set([ti]);
+  if (st.tracks[ti].group) st.tracks[ti].group.collapsed = false;
   selectSignal(st.tracks[ti].row.id, "wave");
   renderWaveRows();
   const y = visibleRows().findIndex((r) => r.ti === ti && !r.field) * ROW_H, body = $("wave-body");
@@ -1256,7 +1306,8 @@ $("row-find").addEventListener("keydown", (e) => {
 // objects, with what they had read) and the Markers before the change.
 const undoStack = [], redoStack = [];
 const UNDO_MAX = 100;
-const snapshot = () => ({ tracks: st.tracks.slice(), markers: st.markers.slice() });
+// Groups are kept as each row's group and each group's name.
+const snapshot = () => ({ tracks: st.tracks.slice(), groups: st.tracks.map((t) => t.group), names: new Map(groupsOf().map((g) => [g, g.name])), markers: st.markers.slice() });
 function remember() {
   undoStack.push(snapshot());
   if (undoStack.length > UNDO_MAX) undoStack.shift();
@@ -1267,14 +1318,16 @@ async function restoreStep(from, to, what) {
   const s = from.pop();
   if (!s) { status(`Nothing to ${what}`, false); return; }
   to.push(snapshot());
-  const had = new Set(st.tracks);
+  const had = new Set(st.tracks), wasSel = selectedTracks();
   for (const t of st.tracks) if (!s.tracks.includes(t) && t.loading) invoke("cancel_track", { key: t.key });
   st.tracks = s.tracks;
+  s.tracks.forEach((t, i) => (t.group = s.groups[i]));
+  for (const [g, name] of s.names) g.name = name;
   st.markers = s.markers;
   // Rows brought back: selected, and read again for the current view and radix.
   const back = st.tracks.filter((t) => !had.has(t));
   for (const t of back) t.loading = { id: null, progress: 0 };
-  st.selectedRows = new Set(back.map((t) => st.tracks.indexOf(t)));
+  if (back.length) selectTracks(back); else selectTracks(wasSel);
   undoButtons();
   renderWaveRows();
   if (back.length) { await fetchTracks(back); await refreshValues(); renderWaveRows(); }
@@ -1298,6 +1351,9 @@ document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT") return;
   if (e.key === "Delete") removeSelected();
   if ((e.key === "m" || e.key === "M") && !e.ctrlKey && !e.altKey) addMarker(st.cursor);
+  // G: the selected rows into a new group (Ctrl+G is Go to line). The key is not also typed
+  // into the name box the dialog opens with.
+  if ((e.key === "g" || e.key === "G") && !e.ctrlKey && !e.altKey && st.selectedRows.size) { e.preventDefault(); groupTracks(selectedTracks()); }
   if (e.key === "ArrowRight") $("edge-next").click();
   if (e.key === "ArrowLeft") $("edge-prev").click();
 });
@@ -1331,7 +1387,10 @@ document.addEventListener("mousemove", (e) => {
   e.preventDefault();
   drag.ghost.style.left = `${e.clientX + 12}px`;
   drag.ghost.style.top = `${e.clientY + 8}px`;
-  const z = zoneAt(e.clientX, e.clientY);
+  // Rows dragged within the names column are moved there.
+  drag.slot = drag.payload.tracks ? rowSlot(e.clientX, e.clientY, drag.payload) : null;
+  showRowDrop(drag.slot);
+  const z = drag.slot ? null : zoneAt(e.clientX, e.clientY);
   for (const zz of zones) zz.el.classList.toggle("drop-hover", zz === z);
 });
 document.addEventListener("mouseup", (e) => {
@@ -1341,8 +1400,9 @@ document.addEventListener("mouseup", (e) => {
   if (!d.started) return;
   d.ghost.remove();
   for (const z of zones) z.el.classList.remove("drop-hover");
-  drag = d; const z = zoneAt(e.clientX, e.clientY); drag = null;
-  if (z) z.onDrop(d.payload);
+  showRowDrop(null);
+  if (d.slot) moveTracks(d.payload.tracks, d.slot.anchor, d.slot.group);
+  else { drag = d; const z = zoneAt(e.clientX, e.clientY); drag = null; if (z) z.onDrop(d.payload); }
   suppressClick = true;
   setTimeout(() => (suppressClick = false), 0);
 });
@@ -1360,7 +1420,166 @@ async function addScopeSignals(scope) {
   if (!ids.length) { status("No signals in this scope"); return; }
   await addSignals(ids);
 }
-for (const el of document.querySelectorAll(".drop-rtl")) dropZone(el, "wave", (p) => jumpToSignal(p.signal));
+for (const el of document.querySelectorAll(".drop-rtl")) dropZone(el, "wave", (p) => p.signal != null && jumpToSignal(p.signal));
+
+// ---------- groups of rows ----------
+// A group is {key, name, collapsed}, set on its rows (t.group); it exists while it has rows.
+let nextGroupKey = 0;
+const groupsOf = () => [...new Set(st.tracks.map((t) => t.group).filter(Boolean))];
+const makeGroup = (name, collapsed = false) => ({ key: `g${++nextGroupKey}`, name, collapsed });
+function newGroupName() {
+  const used = new Set(groupsOf().map((g) => g.name));
+  let k = 1;
+  while (used.has(`G${k}`)) k++;
+  return `G${k}`;
+}
+const selectedTracks = () => st.tracks.filter((_, i) => st.selectedRows.has(i));
+function selectTracks(ts) {
+  const want = new Set(ts);
+  st.selectedRows = new Set(st.tracks.flatMap((t, i) => (want.has(t) ? [i] : [])));
+}
+/// Keeps each group's rows together, where the group's first row is.
+function normalizeGroups() {
+  const out = [], done = new Set();
+  for (const t of st.tracks) {
+    if (!t.group) { out.push(t); continue; }
+    if (done.has(t.group)) continue;
+    done.add(t.group);
+    for (const u of st.tracks) if (u.group === t.group) out.push(u);
+  }
+  st.tracks = out;
+}
+// Enter takes the name (the form's first button is Cancel).
+$("name-input").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("name-dialog").close("ok"); } });
+/// Asks for a name; null when cancelled.
+async function askName(title, value) {
+  const dlg = $("name-dialog");
+  $("name-title").textContent = title;
+  $("name-input").value = value;
+  dlg.returnValue = "";
+  dlg.showModal();
+  $("name-input").select();
+  await new Promise((done) => dlg.addEventListener("close", done, { once: true }));
+  const name = $("name-input").value.trim();
+  return dlg.returnValue === "ok" && name ? name : null;
+}
+/// Puts `ts` in a new group, where the first of them is.
+async function groupTracks(ts, name = null) {
+  if (!ts.length) return null;
+  name ??= await askName(`Group ${ts.length} row(s)`, newGroupName());
+  if (!name) return null;
+  remember();
+  const g = makeGroup(name);
+  for (const t of ts) t.group = g;
+  normalizeGroups();
+  selectTracks(ts);
+  renderWaveRows();
+  status(`Group ${name}: ${ts.length} rows`, false);
+  return g;
+}
+function ungroup(g) {
+  remember();
+  for (const t of st.tracks) if (t.group === g) t.group = null;
+  renderWaveRows();
+  status(`Ungrouped ${g.name}`, false);
+}
+function ungroupTracks(ts) {
+  remember();
+  // Out of the group, below its other rows.
+  const left = new Set(ts);
+  const groups = new Set(ts.map((t) => t.group));
+  const rest = st.tracks.filter((t) => !left.has(t));
+  for (const g of groups) {
+    const at = rest.findLastIndex((t) => t.group === g);
+    const mine = ts.filter((t) => t.group === g);
+    for (const t of mine) t.group = null;
+    rest.splice(at + 1, 0, ...mine);
+  }
+  st.tracks = rest;
+  selectTracks(ts);
+  renderWaveRows();
+}
+async function renameGroup(g) {
+  const name = await askName("Rename group", g.name);
+  if (!name || name === g.name) return;
+  remember();
+  g.name = name;
+  renderWaveRows();
+}
+function toggleGroup(g, open = g.collapsed) {
+  g.collapsed = !open;
+  renderWaveRows();
+}
+function removeGroup(g) {
+  selectTracks(st.tracks.filter((t) => t.group === g));
+  removeSelected();
+}
+/// Moves `ts` (kept in list order) before `anchor` (a track not among them; null: the end),
+/// into `group` (null: no group).
+function moveTracks(ts, anchor, group) {
+  remember();
+  const moving = new Set(ts);
+  ts = st.tracks.filter((t) => moving.has(t));
+  const rest = st.tracks.filter((t) => !moving.has(t));
+  const at = anchor ? rest.indexOf(anchor) : -1;
+  for (const t of ts) t.group = group;
+  rest.splice(at < 0 ? rest.length : at, 0, ...ts);
+  st.tracks = rest;
+  normalizeGroups();
+  selectTracks(ts);
+  renderWaveRows();
+  const whole = group && st.tracks.filter((t) => t.group === group).length === ts.length;
+  status(whole ? `Moved group ${group.name}` : `Moved ${ts.length} row(s)` + (group ? ` into ${group.name}` : ""), false);
+}
+/// Where rows dragged to (x, y) go, when that is over the names column: {top, into, anchor, group}.
+/// On the middle of a group's header they go into it, at its end; between rows they go there,
+/// into the group of the row below (or above, at a group's end); below all rows, to the end.
+function rowSlot(x, y, payload) {
+  const names = $("wave-names").getBoundingClientRect(), body = $("wave-body").getBoundingClientRect();
+  if (x < names.left || x > names.right || y < body.top || y > body.bottom) return null;
+  // Near the top or bottom edge the list scrolls.
+  const wb = $("wave-body");
+  if (y < body.top + 16) wb.scrollTop -= ROW_H; else if (y > body.bottom - 16) wb.scrollTop += ROW_H;
+  const rows = shownRows, moving = new Set(payload.tracks), whole = payload.group ?? null;
+  const yy = y - $("wave-names").getBoundingClientRect().top;
+  // The first track at or after row k that does not move.
+  const trackFrom = (k) => {
+    for (; k < rows.length; k++) {
+      const r = rows[k];
+      if (r.head) { const m = st.tracks.find((t) => t.group === r.head && !moving.has(t)); if (m) return m; continue; }
+      if (!r.field && !moving.has(r.t)) return r.t;
+    }
+    return null;
+  };
+  const after = (g) => { // the first track after group g that does not move
+    const last = st.tracks.findLastIndex((t) => t.group === g);
+    return st.tracks.slice(last + 1).find((t) => !moving.has(t)) ?? null;
+  };
+  const i = Math.floor(yy / ROW_H), r = rows[i], f = yy / ROW_H - i;
+  if (r?.head && !whole && f > 0.25 && f < 0.75) return { top: i * ROW_H, into: true, anchor: after(r.head), group: r.head };
+  if (yy >= rows.length * ROW_H) return { top: rows.length * ROW_H, anchor: null, group: null };
+  let k = Math.max(0, Math.round(yy / ROW_H));
+  while (rows[k]?.field) k++;
+  const below = rows[k], above = rows[k - 1];
+  let group = null;
+  if (below && !below.head) group = below.t.group;
+  else if (above && !above.head) group = above.t.group;
+  else if (above?.head && !above.head.collapsed) group = above.head;
+  // A group stays out of other groups: before the one it is dropped in.
+  if (whole && group && group !== whole) {
+    const h = rows.findIndex((x) => x.head === group);
+    return { top: h * ROW_H, anchor: trackFrom(h), group: whole };
+  }
+  if (whole) group = whole;
+  return { top: k * ROW_H, anchor: trackFrom(k), group };
+}
+function showRowDrop(slot) {
+  let el = $("row-drop");
+  if (!slot) { el?.remove(); return; }
+  if (!el) { el = Object.assign(document.createElement("div"), { id: "row-drop" }); $("wave-body").appendChild(el); }
+  el.className = slot.into ? "into" : "";
+  el.style.top = `${slot.top}px`;
+}
 
 // ---------- Trace Driver / Trace Load ----------
 async function runTrace(signalId, role) {
@@ -1471,7 +1690,7 @@ $("wave-canvas").addEventListener("dblclick", (e) => {
   // A double-click on a row: the Active Driver of its signal at that time.
   const row = Math.floor((e.offsetY + $("wave-body").scrollTop) / ROW_H);
   const r = visibleRows()[row];
-  if (r && !r.field) activeDriver(r.t.row.id, snapTime(tOf(e.offsetX, e.currentTarget.clientWidth), r));
+  if (isTrack(r)) activeDriver(r.t.row.id, snapTime(tOf(e.offsetX, e.currentTarget.clientWidth), r));
 });
 
 // ---------- Alias: names for values ----------
@@ -1537,9 +1756,10 @@ async function setAlias(ids, names) {
 }
 
 // ---------- context menu ----------
-function contextMenu(e, signalId, fromWave) {
+function contextMenu(e, signalId, fromWave, extra = []) {
   e.preventDefault();
-  selectSignal(signalId, fromWave ? "wave" : "rtl");
+  // A right-click on one of the selected rows keeps them selected (the menu acts on them all).
+  selectSignal(signalId, fromWave ? "wave" : "rtl", !(fromWave && selectedTracks().some((t) => t.row.id === signalId)));
   const items = [
     ["Trace Driver", "D", () => runTrace(signalId, "driver")],
     ["Trace Load", "L", () => runTrace(signalId, "load")],
@@ -1552,6 +1772,7 @@ function contextMenu(e, signalId, fromWave) {
     items.push(["Copy value", "", () => copyText(t?.value ?? "", "value")], ["Copy name", "", () => copyText(t?.row.path ?? "", "name")],
       ["Copy name = value", "Ctrl+C", () => copyRows()]);
   }
+  items.push(...extra);
   showMenu(e, items);
 }
 /// A menu of `[label, key, action]` at the pointer.
@@ -1582,7 +1803,22 @@ $("signals").addEventListener("contextmenu", (e) => {
 $("wave-names").addEventListener("contextmenu", (e) => {
   const i = Number(e.target.closest(".row")?.dataset.i ?? -1);
   const r = visibleRows()[i];
-  if (r && !r.field) contextMenu(e, r.t.row.id, true);
+  if (r?.head) {
+    const g = r.head;
+    showMenu(e, [
+      ["Rename group…", "dbl-click", () => renameGroup(g)],
+      [g.collapsed ? "Expand" : "Collapse", "", () => toggleGroup(g)],
+      ["Ungroup", "", () => ungroup(g)],
+      ["Remove group and its rows", "", () => removeGroup(g)],
+    ]);
+    return;
+  }
+  if (!isTrack(r)) return;
+  // The selected rows when this one is among them, else this one.
+  const ts = st.selectedRows.has(r.ti) ? selectedTracks() : [r.t];
+  const extra = [["Group rows…", "G", () => groupTracks(ts)]];
+  if (ts.some((t) => t.group)) extra.push(["Remove from group", "", () => ungroupTracks(ts.filter((t) => t.group))]);
+  contextMenu(e, r.t.row.id, true, extra);
 });
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || st.selected == null || e.ctrlKey || e.altKey) return;
@@ -1690,7 +1926,8 @@ function sessionState() {
   return {
     radix: st.radix, cursor: st.cursor, markers: st.markers, view: st.view, sync: st.sync,
     scope: treeNodes.get(st.scope)?.node.path ?? null,
-    signals: st.tracks.map((t) => ({ path: t.row.path, expanded: t.expanded })),
+    signals: st.tracks.map((t) => ({ path: t.row.path, expanded: t.expanded, ...(t.group ? { group: groupsOf().indexOf(t.group) } : {}) })),
+    groups: groupsOf().map((g) => ({ name: g.name, collapsed: g.collapsed })),
     aliases: Object.fromEntries([...st.aliases].map(([id, names]) => [st.tracks.find((t) => t.row.id === id)?.row.path ?? null, names]).filter(([p]) => p)),
   };
 }
@@ -1725,12 +1962,15 @@ async function restoreSession(ui) {
     await call("alias_set", { signals: [id], names });
     st.aliases.set(id, names);
   }
+  const groups = (ui.groups ?? []).map((g) => makeGroup(g.name, !!g.collapsed));
   for (const s of ui.signals ?? []) {
     const id = await call("signal_by_path", { path: s.path });
     if (id == null) { missing.push(s.path); continue; }
     const [t] = await addSignals([id], { fetch: false });
     if (t && s.expanded) t.expanded = true;
+    if (t && s.group != null) t.group = groups[s.group] ?? null;
   }
+  normalizeGroups();
   if (ui.scope) { const id = await revealScope(ui.scope); if (id != null) await selectScope(id); }
   await refetchTracks();
   await refreshAnnotations();

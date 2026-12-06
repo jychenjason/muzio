@@ -65,6 +65,15 @@ main { display: grid; grid-template-columns: var(--left-w) minmax(0, 1fr); min-h
 #wave-names .row.nodata { color: var(--dim); font-style: italic; }
 #wave-names .row.field { padding-left: 26px; color: #b9c0cc; }
 #wave-values .row { color: var(--ann); }
+/* Groups of rows: a header (name and count), its rows indented below it. */
+#wave-names .row.group, #wave-values .row.group { background: var(--panel); color: var(--accent); font-weight: bold; }
+#wave-names .row.group.selected, #wave-values .row.group.selected { background: var(--sel); }
+#wave-names .row.group .count { color: var(--dim); font-weight: normal; }
+#wave-names .row.ingroup { padding-left: 22px; }
+#wave-names .row.ingroup.field { padding-left: 40px; }
+/* Where dragged rows go: a line between rows, or a box on a group's header (into it). */
+#row-drop { position: absolute; left: 0; width: var(--names-w); height: 2px; margin-top: -1px; background: var(--accent); pointer-events: none; z-index: 3; }
+#row-drop.into { height: 22px; margin-top: 0; background: none; outline: 2px solid var(--accent); outline-offset: -2px; }
 #wave-canvas-wrap { position: relative; overflow: clip; min-width: 0; }
 #signals, #tree { user-select: none; }
 footer span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

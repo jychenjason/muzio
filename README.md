@@ -150,13 +150,16 @@ re-index).
 | remove Markers | right-click the ruler: one near the pointer, or all |
 | copy | Ctrl+C: the selected rows as `path = value` at the Cursor; a row's right-click menu copies its value or name, the ruler's the Cursor time |
 | find a row | type part of its path, or `*` `?` wildcards, in **find row**: Enter for the next, Shift+Enter the previous |
-| undo | Ctrl+Z or **↶** (adding and removing rows, Marker changes); redo Ctrl+Y, Ctrl+Shift+Z or **↷** |
+| undo | Ctrl+Z or **↶** (adding, removing, moving and grouping rows, Marker changes); redo Ctrl+Y, Ctrl+Shift+Z or **↷** |
 | zoom | Ctrl + wheel, **+** / **−**, **Fit** |
 | pan | Shift + wheel |
 | previous / next change | ← / →, or **◀ edge** / **edge ▶** |
 | find a value | type it in **find value** (in the current radix), Enter |
 | cancel a long search | Esc or **Cancel** |
-| remove rows | select (Ctrl-click for more), Delete |
+| select rows | click; Ctrl+click adds or takes away one, Shift+click the rows from the last one clicked |
+| remove rows | select, Delete |
+| move rows | drag them up or down within the names column (a line shows where they go); the selected rows go together. Dragged out of the column onto the source, a row goes to its declaration |
+| groups of rows | select rows, **G** (or right-click, **Group rows…**), name it: see below |
 | struct fields | click the row's ▸ |
 | names for values (Alias) | right-click a row, **Alias…**: see below |
 | draw time readout | Ctrl+Shift+F |
@@ -208,7 +211,15 @@ or listed by its `case` statements, **Load file…** / **Save file…** read and
 the same form (`#` and `//` comments). It applies to the selected rows when the row is one of
 them. An empty list shows numbers. Names set this way are saved with the session.
 
-**Sessions.** **Save session…** writes the open design, waveform, rules, rows, Cursor, Markers
+**Groups.** Rows can be gathered under a named group, shown as a header with its rows indented
+below it; its ▾ folds it to the header. A click on the header selects its rows, a double-click
+renames it, its right-click menu renames, folds, ungroups (the rows stay) or removes it with its
+rows. Rows dragged onto the middle of a header go into that group, at its end; dropped between
+rows they join the group there, and dropped below all rows they leave it. Dragging a header moves
+the whole group. **Remove from group** on a row's menu takes it out, below the group. A group with
+no rows left goes away. Groups, their names and which are folded are kept in the Session.
+
+**Sessions.** **Save session…** writes the open design, waveform, rules, rows and their groups, Cursor, Markers
 and view to a `.muzio` file; reopen it with `muzio -session x.muzio`.
 
 ## Performance
