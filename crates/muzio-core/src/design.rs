@@ -501,6 +501,29 @@ impl DesignDb {
     }
 }
 
+#[cfg(test)]
+pub(crate) mod tests_support {
+    /// A database with nothing in it.
+    pub fn empty_db() -> super::DesignDb {
+        super::DesignDb {
+            scopes: Default::default(),
+            signals: Default::default(),
+            types: Default::default(),
+            scope_by_path: Default::default(),
+            signal_by_path: Default::default(),
+            files: vec![],
+            diagnostics: vec![],
+            virtual_top: 0,
+            sites: Default::default(),
+            edges: vec![],
+            edges_by_outer: Default::default(),
+            edges_by_inner: Default::default(),
+            lazy: Default::default(),
+            made: Default::default(),
+        }
+    }
+}
+
 /// Same 64-bit FNV-1a hash `muzio-index` stores per file.
 fn fnv1a(data: &[u8]) -> String {
     let mut h: u64 = 1469598103934665603;

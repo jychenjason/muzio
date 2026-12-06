@@ -1249,6 +1249,46 @@ async function jumpToSite(signalId, line) {
 }
 $("trace-close").onclick = () => ($("trace-panel").hidden = true);
 
+// ---------- Active Driver ----------
+// Which driver made the selected Signal's value at the Cursor: the Cursor goes to that change,
+// and the driver whose right-hand side gives the new value is shown (one: gone to; several, or
+// none that could be told: listed in Messages).
+const VERDICT = { matches: "✔ gives it", unknown: "? can't tell", differs: "✘ other value" };
+async function activeDriver(signalId, time = st.cursor) {
+  const r = await call("active_driver", { signal: signalId, time: Math.round(time), radix: st.radix });
+  if (r.time == null) {
+    logMsg(`Active Driver of ${r.path}: no value in the Waveform File (Unbound)`, { level: "warn", show: true });
+    return;
+  }
+  if (r.time !== st.cursor) { await setCursor(r.time); revealCursor(); }
+  const goTo = (c) => (c.kind === "vif" ? showFile(c.loc.file, c.loc.line, c.signal) : jumpToSite(c.signal, c.loc.line));
+  const matches = r.candidates.filter((c) => c.verdict === "matches");
+  const pick = matches.length === 1 ? matches[0] : r.candidates.length === 1 ? r.candidates[0] : null;
+  const head = `Active Driver of ${r.path} = ${r.value} (changed at ${fmtTime(r.time)})`;
+  const where = (c) => `${basename(c.loc.file)}:${c.loc.line}`;
+  const text = !r.candidates.length ? `${head}: no driver found (driven only from outside the indexed design?)`
+    : pick ? `${head}: ${where(pick)}  ${pick.text}`
+    : matches.length ? `${head}: ${matches.length} drivers give this value; listed`
+    : `${head}: no driver could be told to give it; all listed`;
+  const items = r.candidates.map((c) => ({
+    kind: VERDICT[c.verdict], label: `${where(c)}  ${c.text}`,
+    // The right-hand side's value, unless it is a constant that reads the same.
+    detail: c.rhs_text == null ? "" : c.rhs?.replace(/^.*::/, "").toLowerCase() === c.rhs_text.toLowerCase() ? ""
+      : `${c.rhs} = ${c.rhs_text}${c.at != null && c.at !== r.time ? " (before the change)" : ""}`,
+    title: `${c.path}${c.via.length ? ` (via ${c.via.length} port${c.via.length > 1 ? "s" : ""})` : ""}`,
+    act: () => goTo(c),
+  }));
+  logMsg(text, { level: pick || !r.candidates.length ? "result" : "warn", items, show: !pick });
+  status(text, false);
+  if (pick) await goTo(pick);
+}
+$("wave-canvas").addEventListener("dblclick", (e) => {
+  // A double-click on a row: the Active Driver of its signal at that time.
+  const row = Math.floor((e.offsetY + $("wave-body").scrollTop) / ROW_H);
+  const r = visibleRows()[row];
+  if (r && !r.field) activeDriver(r.t.row.id, snapTime(tOf(e.offsetX, e.currentTarget.clientWidth), r));
+});
+
 // ---------- context menu ----------
 function contextMenu(e, signalId, fromWave) {
   e.preventDefault();
@@ -1256,6 +1296,7 @@ function contextMenu(e, signalId, fromWave) {
   const items = [
     ["Trace Driver", "D", () => runTrace(signalId, "driver")],
     ["Trace Load", "L", () => runTrace(signalId, "load")],
+    ["Active Driver", "A", () => activeDriver(signalId)],
     fromWave ? ["Go to declaration", "dbl-click", () => jumpToSignal(signalId)] : ["Add to waveform", "dbl-click", () => addSignal(signalId)],
   ];
   const m = $("ctx-menu");
@@ -1289,6 +1330,7 @@ document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || st.selected == null || e.ctrlKey || e.altKey) return;
   if (e.key === "d" || e.key === "D") runTrace(st.selected, "driver");
   if (e.key === "l" || e.key === "L") runTrace(st.selected, "load");
+  if (e.key === "a" || e.key === "A") activeDriver(st.selected);
 });
 
 // ---------- toolbar ----------

@@ -567,6 +567,53 @@ fn trace(app: State<App>, signal: i64, role: muzio_core::trace::Role) -> CmdResu
     })
 }
 
+#[derive(Serialize)]
+struct ActiveCandidate {
+    #[serde(flatten)]
+    c: muzio_core::active::Candidate,
+    /// The source line of the assignment, trimmed.
+    text: String,
+    scope_path: String,
+    /// The right-hand side's value as shown in `radix`.
+    rhs_text: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ActiveView {
+    time: Option<u64>,
+    /// The value the Signal changed to, as shown in `radix`.
+    value: Option<String>,
+    path: String,
+    candidates: Vec<ActiveCandidate>,
+}
+
+/// Which driver of `signal` made its value at `time`: its last change at or before `time`, and
+/// its drivers, those whose right-hand side gives the new value first.
+#[tauri::command]
+fn active_driver(app: State<App>, signal: i64, time: u64, radix: Radix) -> CmdResult<ActiveView> {
+    with(&app, |l| {
+        let a = l.session.active_driver(signal, time);
+        let db = &l.session.db;
+        let g = db.signal(signal).ok_or("no such signal")?;
+        let show = |b: &str| muzio_core::value::format(b, radix, db, g.type_id);
+        let mut files: std::collections::HashMap<String, Vec<String>> = Default::default();
+        let candidates = a
+            .candidates
+            .into_iter()
+            .map(|c| {
+                let lines = files.entry(c.hit.loc.file.clone()).or_insert_with(|| {
+                    std::fs::read_to_string(&c.hit.loc.file).unwrap_or_default().lines().map(str::to_string).collect()
+                });
+                let text = lines.get(c.hit.loc.line as usize - 1).map(|t| t.trim().to_string()).unwrap_or_default();
+                let scope_path = l.session.signal_target(c.hit.signal).map(|t| t.scope_path).unwrap_or_default();
+                let rhs_text = c.rhs_bits.as_deref().map(show);
+                ActiveCandidate { c, text, scope_path, rhs_text }
+            })
+            .collect();
+        Ok(ActiveView { time: a.time, value: a.bits.as_deref().map(show), path: g.path.clone(), candidates })
+    })
+}
+
 /// A scope found by name, or an Instance of a Module.
 #[derive(Serialize)]
 struct ScopeHit {
@@ -971,6 +1018,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             startup_args,
             find_names,
+            active_driver,
             instances_of,
             module_names,
             open_design,

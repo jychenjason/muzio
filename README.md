@@ -7,6 +7,7 @@
 - the design hierarchy with a **Virtual Top** above all Tops and packages
 - source code with the current value of each signal printed next to it
 - **Trace Driver** / **Trace Load** through ports, interfaces and virtual interfaces
+- **Active Driver**: which assignment gave a signal its value at the Cursor
 - a waveform viewer for **VCD** and **FST**, linked to the source both ways: drag a signal from
   the source, the Signals list or the hierarchy onto the waveform, or drag a waveform row onto
   the source to jump to its declaration
@@ -125,6 +126,15 @@ re-index).
 - The hit list shows each Final Driver or load with the Port Crossings on the way; writes and
   reads through a virtual interface are marked *virtual if* and open the class code that does
   them.
+- **Active Driver**: press **A** (or right-click, or double-click a waveform row at a time). The
+  Cursor goes to the signal's last change at or before that time, and muzio reads each driver's
+  right-hand side from the source and works it out from the waveform's values (just before the
+  change for procedural code, at the change for `assign` and `always_comb`). The driver that
+  gives the new value is opened; when several do, or none can be worked out, they are listed in
+  **Messages** as ✔ gives it, ? can't tell, ✘ other value. It handles literals, enum names,
+  signals (with struct fields, array elements and bit selects), `~` `!`, and one kind of `+ -`
+  or `& | ^`; conditions are not checked, so a reset branch that gives the same value is listed
+  too.
 
 **Waveform**
 
@@ -253,8 +263,8 @@ packages, and publishes the GitHub Release with both packages.
 
 ## Not done
 
-- Waveform expressions, analog waveforms, and Active Driver (which driver produced the value at
-  the Cursor) are left for a later version.
+- Waveform expressions and analog waveforms are left for a later version. Active Driver does not
+  evaluate `if`/`case` conditions or function calls.
 
 ## License
 

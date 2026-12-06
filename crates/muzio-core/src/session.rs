@@ -483,4 +483,96 @@ impl Session {
     pub fn timescale_fs(&self) -> u64 {
         self.wave.as_ref().map_or(1000, |w| w.timescale_fs())
     }
+
+    /// Which driver of `signal` made its value at `t` (see [`crate::active`]).
+    pub fn active_driver(&mut self, signal: SignalId, t: u64) -> ActiveDriver {
+        use crate::active::{self, Candidate, Verdict};
+        let db = self.db.clone();
+        let Some(g) = db.signal(signal) else { return ActiveDriver { time: None, bits: None, candidates: vec![] } };
+        let (width, type_id) = (g.width, g.type_id);
+        let (time, bits) = match (self.binding.wave_path(signal).map(str::to_string), self.wave.as_mut()) {
+            (Some(wp), Some(w)) => {
+                // The last change at or before `t`; a value never changed: from the start.
+                let tc = w.next_change(&wp, t.saturating_add(1), false).or_else(|| w.value_at(&wp, t).map(|_| 0));
+                (tc, tc.and_then(|tc| w.value_at(&wp, tc)))
+            }
+            _ => (None, None),
+        };
+        let mut files: std::collections::HashMap<String, String> = Default::default();
+        let mut out = vec![];
+        for hit in crate::trace::trace(&db, signal, crate::trace::Role::Driver) {
+            let text = files.entry(hit.loc.file.clone()).or_insert_with(|| std::fs::read_to_string(&hit.loc.file).unwrap_or_default());
+            let rhs = active::rhs_at(text, hit.loc.line, hit.loc.col);
+            let at = time.map(|tc| if active::reads_at_change(&hit.kind) { tc } else { tc.saturating_sub(1) });
+            let scope = db.signal(hit.signal).and_then(|h| db.scope(h.scope)).map(|s| s.path.clone()).unwrap_or_default();
+            let rhs_bits = match (&rhs, at) {
+                (Some(r), Some(at)) => active::eval(r, width, type_id, &db, &mut |name| self.bits_of_name(&db, &scope, name, at)),
+                _ => None,
+            };
+            let verdict = match (&rhs_bits, &bits) {
+                (Some(a), Some(b)) if active::same(a, b, width) => Verdict::Matches,
+                (Some(_), Some(_)) => Verdict::Differs,
+                _ => Verdict::Unknown,
+            };
+            out.push(Candidate { hit, rhs, rhs_bits, at, verdict });
+        }
+        ActiveDriver { time, bits, candidates: active::rank(out) }
+    }
+
+    /// Bits at `at` of `name` as written in `scope`'s source: looked up from `scope` outwards (a
+    /// name of the Module, used inside a generate block), then as a full path.
+    fn bits_of_name(&mut self, db: &DesignDb, scope: &str, name: &str, at: u64) -> Option<String> {
+        let mut prefix = scope.to_string();
+        loop {
+            let full = if prefix.is_empty() { name.to_string() } else { format!("{prefix}.{name}") };
+            if let Some(b) = self.bits_of_path(db, &full, at) {
+                return Some(b);
+            }
+            if prefix.is_empty() {
+                return None;
+            }
+            prefix.truncate(prefix.rfind('.').unwrap_or(0));
+        }
+    }
+
+    /// Bits at `at` of a Signal's path, followed by struct fields (`.f`) and bit selects (`[i]`,
+    /// `[hi:lo]`, counted from bit 0 at the right).
+    fn bits_of_path(&mut self, db: &DesignDb, path: &str, at: u64) -> Option<String> {
+        let mut cut = path.len();
+        loop {
+            if let Some(g) = db.signal_by_path(&path[..cut]) {
+                let wp = self.binding.wave_path(g.id)?.to_string();
+                let mut bits = self.wave.as_mut()?.value_at(&wp, at)?;
+                let mut ty = g.type_id;
+                let mut rest = &path[cut..];
+                while !rest.is_empty() {
+                    if let Some(r) = rest.strip_prefix('.') {
+                        let end = r.find(['.', '[']).unwrap_or(r.len());
+                        let (_, b, t) = value::struct_fields(&bits, db, ty?).into_iter().find(|f| f.0 == &r[..end])?;
+                        (bits, ty, rest) = (b, t, &r[end..]);
+                    } else if let Some(r) = rest.strip_prefix('[') {
+                        let close = r.find(']')?;
+                        let (hi, lo) = match r[..close].split_once(':') {
+                            Some((h, l)) => (h.trim().parse::<usize>().ok()?, l.trim().parse::<usize>().ok()?),
+                            None => (r[..close].trim().parse().ok()?, r[..close].trim().parse().ok()?),
+                        };
+                        if hi < lo || hi >= bits.len() {
+                            return None;
+                        }
+                        bits = bits[bits.len() - 1 - hi..bits.len() - lo].to_string();
+                        (ty, rest) = (None, &r[close + 1..]);
+                    } else {
+                        return None;
+                    }
+                }
+                return Some(bits);
+            }
+            cut = path[..cut].rfind(['.', '['])?;
+            if cut == 0 {
+                return None;
+            }
+        }
+    }
 }
+
+pub use crate::active::ActiveDriver;
