@@ -56,11 +56,11 @@ pub fn reads_at_change(kind: &str) -> bool {
 /// `text`: what follows `=` or `<=` up to `;`, over several lines if need be. `None` for other
 /// forms (`+=`, `++`, a concatenation target...).
 pub fn rhs_at(text: &str, line: u32, col: u32) -> Option<String> {
-    let lines: Vec<&str> = text.lines().collect();
-    let first = lines.get(line.checked_sub(1)? as usize)?;
+    let mut lines = text.lines().skip(line.checked_sub(1)? as usize);
+    let first = lines.next()?;
     let start = first.char_indices().nth(col.checked_sub(1)? as usize).map(|(i, _)| i)?;
     let mut s = first[start..].to_string();
-    for l in lines.iter().skip(line as usize).take(20) {
+    for l in lines.take(20) {
         if s.contains(';') {
             break;
         }

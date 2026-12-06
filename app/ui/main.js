@@ -621,11 +621,14 @@ async function jumpToSignal(signalId) {
 // events wait here until the caller asks for them.
 const earlyDone = new Map();
 function onJobDone(event, handle) {
+  // An event holds one result, or the rows of a batch (a list).
   window.__TAURI__.event.listen(event, (e) => {
-    if (handle(e.payload)) return;
-    earlyDone.set(`${e.payload.id}:${e.payload.key ?? ""}`, e.payload);
-    // One event per row of a batch: keep enough for the largest batch (oldest go first).
-    if (earlyDone.size > 20000) earlyDone.delete(earlyDone.keys().next().value);
+    for (const p of Array.isArray(e.payload) ? e.payload : [e.payload]) {
+      if (handle(p)) continue;
+      earlyDone.set(`${p.id}:${p.key ?? ""}`, p);
+      // Keep enough for the largest batch (oldest go first).
+      if (earlyDone.size > 20000) earlyDone.delete(earlyDone.keys().next().value);
+    }
   });
 }
 function takeEarly(id, key = "") {
@@ -682,17 +685,18 @@ async function addSignals(ids, { fetch = true } = {}) {
   // A Session being restored is not an edit to undo.
   if (fetch && ids.length) remember();
   const added = [];
-  const push = async (id) => {
-    const row = await call("signal_row", { signal: id });
+  // Rows are asked for together: one call for many signals.
+  const rowsOf = (list) => (list.length ? call("signal_rows", { signals: list }) : []);
+  const push = async (row) => {
     if (!row) return;
-    if (row.elements.length && !row.bound) { for (const e of row.elements) await push(e); return; }
+    if (row.elements.length && !row.bound) { for (const e of await rowsOf(row.elements)) await push(e); return; }
     // An array too large to list its elements: the user picks which.
-    if (row.lazy_range && !row.bound) { for (const e of await pickElements(row)) await push(e); return; }
+    if (row.lazy_range && !row.bound) { for (const e of await rowsOf(await pickElements(row))) await push(e); return; }
     const t = { key: `t${++nextTrackKey}`, row, track: { changes: [], wave_path: null }, expanded: false, fields: null, value: null, loading: null };
     st.tracks.push(t);
     added.push(t);
   };
-  for (const id of ids) await push(id);
+  for (const row of await rowsOf(ids)) await push(row);
   renderWaveRows();
   if (!fetch || !added.length) return added;
   await fetchTracks(added);
@@ -778,15 +782,35 @@ function valueAt(changes, time) {
   return ans < 0 ? null : changes[ans];
 }
 
+/// The names and values columns. Only the rows scrolled into view (and a margin) are made: a
+/// list of thousands of rows would take long to build on every Cursor move.
+let shownRows = [], shownRange = [0, 0];
 function renderWaveRows() {
-  const rows = visibleRows();
+  shownRows = visibleRows();
+  const h = `${shownRows.length * ROW_H}px`;
+  $("wave-names").style.height = h; $("wave-values").style.height = h;
+  $("wave-empty").hidden = shownRows.length > 0;
+  renderRowWindow(true);
+  drawWaves();
+}
+const ROW_MARGIN = 30;
+function renderRowWindow(force = false) {
+  const body = $("wave-body");
+  const first = Math.max(0, Math.floor(body.scrollTop / ROW_H) - ROW_MARGIN);
+  const last = Math.min(shownRows.length, Math.ceil((body.scrollTop + body.clientHeight) / ROW_H) + ROW_MARGIN);
+  if (!force && first >= shownRange[0] && last <= shownRange[1]) return;
+  // Some more than needed, so a short scroll needs no new rows.
+  const [a, b] = force ? [first, last] : [Math.max(0, first - ROW_MARGIN), Math.min(shownRows.length, last + ROW_MARGIN)];
+  shownRange = [a, b];
   const names = $("wave-names"), vals = $("wave-values");
-  names.innerHTML = ""; vals.innerHTML = "";
-  $("wave-empty").hidden = rows.length > 0;
-  for (const r of rows) {
+  const nf = document.createDocumentFragment(), vf = document.createDocumentFragment();
+  for (let i = a; i < b; i++) {
+    const r = shownRows[i];
     const sel = st.selectedRows.has(r.ti) && !r.field;
     const n = document.createElement("div");
     n.className = "row" + (r.field ? " field" : "") + (sel ? " selected" : "") + (!r.field && !r.t.row.bound ? " nodata" : "");
+    n.dataset.i = i;
+    n.style.top = `${i * ROW_H}px`;
     const twist = !r.field && r.t.row.is_struct ? `<span class="twist">${r.t.expanded ? "▾" : "▸"}</span>` : "";
     n.innerHTML = twist + esc(r.field ? `.${r.name}` : r.name) + (!r.field && !r.t.row.bound ? " (no data)" : "");
     n.title = r.field ? r.name : `${r.t.row.path}${r.t.track.wave_path && r.t.track.wave_path !== r.t.row.path ? `\nwave: ${r.t.track.wave_path}` : ""}`;
@@ -800,13 +824,14 @@ function renderWaveRows() {
       };
       n.ondblclick = () => jumpToSignal(r.t.row.id);
     }
-    names.appendChild(n);
+    nf.appendChild(n);
     const v = document.createElement("div");
     v.className = "row" + (sel ? " selected" : "");
+    v.style.top = n.style.top;
     v.textContent = r.field ? (valueAt(r.changes, st.cursor)?.text ?? "") : (r.t.value ?? "");
-    vals.appendChild(v);
+    vf.appendChild(v);
   }
-  drawWaves();
+  names.replaceChildren(nf); vals.replaceChildren(vf);
 }
 
 async function toggleStruct(ti) {
@@ -850,6 +875,7 @@ function drawLoading(ctx, rows, w, color, firstRow, lastRow) {
 
 let drawQueued = false;
 $("wave-body").addEventListener("scroll", () => {
+  renderRowWindow();
   if (drawQueued) return;
   drawQueued = true;
   requestAnimationFrame(() => { drawQueued = false; drawWaves(); });
@@ -1554,7 +1580,7 @@ $("signals").addEventListener("contextmenu", (e) => {
   if (row?.dataset.signal) contextMenu(e, Number(row.dataset.signal), false);
 });
 $("wave-names").addEventListener("contextmenu", (e) => {
-  const i = [...$("wave-names").children].indexOf(e.target.closest(".row"));
+  const i = Number(e.target.closest(".row")?.dataset.i ?? -1);
   const r = visibleRows()[i];
   if (r && !r.field) contextMenu(e, r.t.row.id, true);
 });

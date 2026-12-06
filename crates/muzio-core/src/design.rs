@@ -135,6 +135,8 @@ pub struct DesignDb {
     lazy: HashMap<SignalId, LazyArray>,
     /// Values of parameters that are known integers.
     param_values: HashMap<SignalId, u64>,
+    /// Paths of the packages.
+    packages: Vec<String>,
     /// Elements of lazy arrays made so far. They are never removed, so references to them live as
     /// long as the database (they are leaked: few are ever made).
     made: std::sync::Mutex<HashMap<SignalId, &'static Signal>>,
@@ -321,9 +323,11 @@ impl DesignDb {
             }
         }
 
+        let packages = scopes.values().filter(|s| s.kind == "package").map(|s| s.path.clone()).collect();
         Ok(Self {
             lazy,
             param_values,
+            packages,
             made: Default::default(),
             scopes,
             signals,
@@ -397,8 +401,8 @@ impl DesignDb {
         self.element(array, i)
     }
     /// Paths of the packages.
-    pub fn package_paths(&self) -> Vec<&str> {
-        self.scopes.values().filter(|s| s.kind == "package").map(|s| s.path.as_str()).collect()
+    pub fn package_paths(&self) -> &[String] {
+        &self.packages
     }
     /// The value of a parameter, when it is a known integer.
     pub fn param_value(&self, id: SignalId) -> Option<u64> {
@@ -542,6 +546,7 @@ pub(crate) mod tests_support {
             edges_by_inner: Default::default(),
             lazy: Default::default(),
             param_values: Default::default(),
+            packages: vec![],
             made: Default::default(),
         }
     }

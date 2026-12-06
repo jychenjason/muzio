@@ -507,6 +507,9 @@ pub(crate) struct DataFilter {
     pub(crate) start: u64,
     pub(crate) end: u64,
     pub(crate) signals: BitMask,
+    /// muzio patch: `(t0, min_dt)` for a read that only needs, per signal and per bucket of
+    /// `min_dt` after `t0`, the first change (with all changes at its time) and the last one.
+    pub(crate) sample: Option<(u64, u64)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -58,7 +58,8 @@ main { display: grid; grid-template-columns: var(--left-w) minmax(0, 1fr); min-h
 #wave-head > div { padding: 2px 8px; }
 #ruler { width: 100%; height: 22px; display: block; }
 #wave-body { display: grid; grid-template-columns: var(--names-w) var(--values-w) minmax(0, 1fr); overflow-y: auto; min-height: 0; position: relative; }
-#wave-names .row, #wave-values .row { height: 22px; line-height: 22px; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid #262a31; user-select: none; }
+#wave-names, #wave-values { position: relative; }
+#wave-names .row, #wave-values .row { position: absolute; left: 0; right: 0; height: 22px; line-height: 22px; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid #262a31; user-select: none; }
 #wave-names .row { cursor: grab; }
 #wave-names .row.selected, #wave-values .row.selected { background: var(--sel); }
 #wave-names .row.nodata { color: var(--dim); font-style: italic; }
@@ -209,3 +210,10 @@ body.zooming, body.zooming * { cursor: col-resize !important; user-select: none 
 #alias-text { width: 100%; box-sizing: border-box; font: inherit; background: var(--bg); color: var(--fg); border: 1px solid var(--line); padding: 4px 6px; resize: vertical; }
 #alias-dialog .pick { gap: 6px; }
 dialog code { font: inherit; color: var(--fg); }
+/* Scrollbars that take their own room and show: WebKitGTK's overlay ones are invisible until
+   hovered, yet take the clicks along the edge (a hierarchy row under an unseen horizontal bar
+   could not be dragged). */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: #3a404a; border-radius: 5px; border: 2px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: #4d5562; }

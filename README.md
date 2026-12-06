@@ -221,8 +221,8 @@ Measured on a 962 MB FST (ibex, 45 M cycles, 6299 signals):
 | source values at the Cursor | 40 ms (worst 70 ms) |
 | one busy signal, whole file in view | 0.4 s, in the background |
 | same, zoomed in | 4 ms |
-| 54 / 200 signals, whole file in view | 0.4 s / 0.5–1 s, in the background (was 2.3 s / 5–10 s) |
-| 200 signals (298 rows) added in the app, whole file in view | drawn 1.5 s later |
+| 200 / 2000 signals, whole file in view | 0.26–0.4 s / 1.9 s, in the background (was 0.5–1 s / 6.5 s) |
+| the ibex core dragged in (814 rows, 1 G value changes), whole file in view | drawn 0.8–1 s later (was 2.5–3 s) |
 | next edge (previous edge far back) | 3 ms (0.25 s) |
 | a value that never occurs | 0.5 s, in the background |
 | memory | 0.7 GB |
@@ -232,7 +232,9 @@ into stretches of time, each read for all of its rows, so a busy clock does not 
 up; a zoomed-in view shares the rows among the threads instead. 200 core signals of ibex hold
 420 M value changes;
 the whole-file view keeps one value per pixel, plus a mark where a signal changes several times
-within the pixel. A 425 MB VCD of the same design opens in 0.3 s; VCD signals are read whole when first shown.
+within the pixel. Only the values the picture keeps are decoded (the first and last change of each
+pixel); the others are stepped over. The rows list makes only the rows scrolled into view, so a
+Cursor click is as quick with a thousand rows as with ten. A 425 MB VCD of the same design opens in 0.3 s; VCD signals are read whole when first shown.
 
 ## Layout
 

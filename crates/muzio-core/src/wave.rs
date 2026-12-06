@@ -543,6 +543,11 @@ impl Decimator {
         Decimator { from: Some(from), ..Self::new(t0, min_dt) }
     }
 
+    /// The grid of buckets: from `t0`, `min_dt` wide.
+    pub(crate) fn grid(&self) -> (u64, u64) {
+        (self.t0, self.min_dt)
+    }
+
     /// Where the bucket holding `t` ends (its last time).
     pub(crate) fn bucket_end(&self, t: u64) -> u64 {
         if t <= self.t0 {

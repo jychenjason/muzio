@@ -228,6 +228,30 @@ impl<R: BufRead + Seek> FstReader<R> {
         filter: &FstFilter,
         callback: impl FnMut(u64, FstSignalHandle, FstSignalValue) -> std::result::Result<(), E>,
     ) -> ReadSignalsResult<E> {
+        self.read_signals_inner(filter, None, callback)
+    }
+
+    /// muzio patch: [`Self::read_signals`] for a picture of `min_dt` per pixel from `t0`. Of
+    /// each signal's changes in a bucket `(t - t0) / min_dt` (and of those at or before `t0`)
+    /// only the first, the others at its time, and the last are given; the values of the
+    /// others are skipped without being decoded. Within a data section the changes come signal
+    /// by signal, each in time order (not in time order across signals).
+    pub fn read_signals_sampled<E>(
+        &mut self,
+        filter: &FstFilter,
+        t0: u64,
+        min_dt: u64,
+        callback: impl FnMut(u64, FstSignalHandle, FstSignalValue) -> std::result::Result<(), E>,
+    ) -> ReadSignalsResult<E> {
+        self.read_signals_inner(filter, Some((t0, min_dt.max(1))), callback)
+    }
+
+    fn read_signals_inner<E>(
+        &mut self,
+        filter: &FstFilter,
+        sample: Option<(u64, u64)>,
+        callback: impl FnMut(u64, FstSignalHandle, FstSignalValue) -> std::result::Result<(), E>,
+    ) -> ReadSignalsResult<E> {
         // convert user filters
         let signal_count = self.meta.signals.len();
         let signal_mask = if let Some(signals) = &filter.include {
@@ -245,6 +269,7 @@ impl<R: BufRead + Seek> FstReader<R> {
             start: filter.start,
             end: filter.end.unwrap_or(self.meta.header.end_time),
             signals: signal_mask,
+            sample,
         };
 
         // build and run reader
@@ -697,6 +722,10 @@ impl<
             vc_start,
         )?;
 
+        if let Some((t0, min_dt)) = self.filter.sample {
+            return self.read_value_changes_sampled(&signal_offsets, vc_start, packtpe, time_table, t0, min_dt);
+        }
+
         // read data and create a bunch of pointers
         let mut mu: Vec<u8> = Vec::new();
         let mut head_pointer = vec![0u32; max_handle as usize];
@@ -824,6 +853,113 @@ impl<
         Ok(())
     }
 
+    /// muzio patch: the value changes of a section for [`FstReader::read_signals_sampled`]:
+    /// each signal's changes are walked in order, and a change is decoded and given only when
+    /// it opens its bucket, shares the time of the one that opened it, or closes it. This runs
+    /// for every change of the file's busiest signals: it only reads time deltas and steps over
+    /// values.
+    fn read_value_changes_sampled(
+        &mut self,
+        signal_offsets: &OffsetTable,
+        vc_start: u64,
+        packtpe: ValueChangePackType,
+        time_table: &[u64],
+        t0: u64,
+        min_dt: u64,
+    ) -> ReadSignalsResult<E> {
+        let eof = || ReaderError::Io(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "unexpected eof"));
+        // The last time of the bucket holding `t`; those at or before t0 share one.
+        // Bucket k holds t0 + k * min_dt ..= t0 + (k + 1) * min_dt - 1 (and t0 itself is apart).
+        let bucket_end = |t: u64| if t <= t0 { t0 } else { t0 + ((t - t0) / min_dt + 1) * min_dt - 1 };
+        let end = self.filter.end;
+        let mut buffer = Vec::new();
+        for signal_idx in self.filter.signals.iter_set_indices() {
+            let Some(entry) = signal_offsets.get_entry(signal_idx) else { continue };
+            self.input.seek(SeekFrom::Start(vc_start + entry.offset))?;
+            let bytes = read_packed_signal_value_bytes(&mut self.input, entry.len, packtpe)?;
+            let sid = entry.signal_idx;
+            let info = &self.meta.signals[sid];
+            let signal_len = info.len() as usize;
+            let is_real = info.is_real();
+            // One change at `p`: (time index delta, vli, value start, value length, next).
+            let parse = |p: usize| -> Option<(usize, u32, usize, usize, usize)> {
+                let (vli, q) = varint(&bytes, p)?;
+                Some(match signal_len {
+                    1 => ((vli >> (2u32 << (vli & 1))) as usize, vli, q, 0, q),
+                    0 => {
+                        let (n, v) = varint(&bytes, q)?;
+                        ((vli >> 1) as usize, vli, v, n as usize, v + n as usize)
+                    }
+                    len => {
+                        let n = if (vli & 1) == 0 { len.div_ceil(8) } else { len };
+                        ((vli >> 1) as usize, vli, q, n, q + n)
+                    }
+                })
+            };
+            if bytes.is_empty() {
+                continue;
+            }
+            let mut cur = parse(0).ok_or_else(eof)?;
+            let mut tid = cur.0;
+            // The bucket being walked: its last time and the time of its first change.
+            let (mut b_end, mut first_t) = (0u64, u64::MAX);
+            let mut opened = false;
+            loop {
+                let Some(&time) = time_table.get(tid) else { break };
+                if time > end {
+                    break;
+                }
+                let next = if cur.4 < bytes.len() { Some(parse(cur.4).ok_or_else(eof)?) } else { None };
+                let next_time = match &next {
+                    Some(n) => time_table.get(tid + n.0).copied(),
+                    None => None,
+                };
+                let opens = !opened || time > b_end;
+                if opens {
+                    opened = true;
+                    b_end = bucket_end(time);
+                    first_t = time;
+                }
+                let closes = next_time.map_or(true, |nt| nt > end || nt > b_end);
+                if opens || closes || time == first_t {
+                    let (_, vli, v, n, _) = cur;
+                    let value = bytes.get(v..v + n).ok_or_else(eof)?;
+                    let handle = FstSignalHandle::from_index(sid);
+                    match signal_len {
+                        1 => {
+                            let c = [one_bit_signal_value_to_char(vli)];
+                            (self.callback)(time, handle, FstSignalValue::String(&c)).map_err(ReadSignalsError::CallbackError)?;
+                        }
+                        0 => (self.callback)(time, handle, FstSignalValue::String(value)).map_err(ReadSignalsError::CallbackError)?,
+                        len => {
+                            // As read_value_changes does.
+                            let mut value: &[u8] = if (vli & 1) == 0 {
+                                multi_bit_digital_signal_to_chars(value, len, &mut buffer);
+                                &buffer
+                            } else {
+                                value
+                            };
+                            if is_real {
+                                let x = read_f64(&mut value, self.meta.float_endian)?;
+                                (self.callback)(time, handle, FstSignalValue::Real(x)).map_err(ReadSignalsError::CallbackError)?;
+                            } else {
+                                (self.callback)(time, handle, FstSignalValue::String(value)).map_err(ReadSignalsError::CallbackError)?;
+                            }
+                        }
+                    }
+                }
+                match next {
+                    Some(n) => {
+                        tid += n.0;
+                        cur = n;
+                    }
+                    None => break,
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn read(&mut self) -> ReadSignalsResult<E> {
         let sections = self.meta.data_sections.clone();
         // filter out any sections which are not in our time window
@@ -879,5 +1015,24 @@ impl<
         }
 
         Ok(())
+    }
+}
+
+/// muzio patch: an LEB128 varint at `p` of `b`, and where the next byte is.
+#[inline(always)]
+fn varint(b: &[u8], mut p: usize) -> Option<(u32, usize)> {
+    let mut v = 0u32;
+    let mut shift = 0u32;
+    loop {
+        let x = *b.get(p)?;
+        p += 1;
+        v |= ((x & 0x7f) as u32) << shift;
+        if x & 0x80 == 0 {
+            return Some((v, p));
+        }
+        shift += 7;
+        if shift > 28 {
+            return None;
+        }
     }
 }

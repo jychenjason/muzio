@@ -132,7 +132,9 @@ fn read_part(
     let handles = handles.into_iter().map(|(_, h)| fst_reader::FstSignalHandle::from_index(h)).collect();
     let (mut n, mut aborted) = (0u32, false);
     let filter = fst_reader::FstFilter::new(from, to, handles);
-    let res = r.read_signals(&filter, |t, h, v| {
+    // Only the changes a decimator keeps are decoded: the first and last of each bucket.
+    let (t0, min_dt) = decs.first().map_or((from, 1), |d| d.grid());
+    let res = r.read_signals_sampled(&filter, t0, min_dt, |t, h, v| {
         n = n.wrapping_add(1);
         if n % 4096 == 1 && hook(share(t.saturating_sub(from), to - from)) {
             aborted = true;

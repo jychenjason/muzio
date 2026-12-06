@@ -96,7 +96,7 @@ pub fn param_named(db: &DesignDb, scope: &str, name: &str) -> Option<u64> {
         }
         prefix.truncate(prefix.rfind('.').unwrap_or(0));
     }
-    db.package_paths().into_iter().find_map(|p| param(&format!("{p}.{name}")))
+    db.package_paths().iter().find_map(|p| param(&format!("{p}.{name}")))
 }
 
 /// The signal (not a parameter) `name` as written in the source of `scope`, looked up from the
@@ -234,12 +234,25 @@ fn tokens(text: &str) -> Vec<(usize, &str)> {
 #[derive(Default)]
 pub struct SourceCache {
     files: HashMap<String, Option<std::sync::Arc<str>>>,
+    /// Byte offset of each line's start, by file.
+    lines: HashMap<String, std::sync::Arc<Vec<usize>>>,
     cases: HashMap<(String, u32), std::sync::Arc<HashMap<String, Vec<String>>>>,
 }
 
 impl SourceCache {
     fn text(&mut self, file: &str) -> Option<std::sync::Arc<str>> {
         self.files.entry(file.to_string()).or_insert_with(|| std::fs::read_to_string(file).ok().map(Into::into)).clone()
+    }
+    /// The text of `file` from the start of `line` (1-based) on.
+    fn from_line(&mut self, file: &str, line: u32) -> Option<(std::sync::Arc<str>, usize)> {
+        let text = self.text(file)?;
+        let starts = self
+            .lines
+            .entry(file.to_string())
+            .or_insert_with(|| std::sync::Arc::new(std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect()))
+            .clone();
+        let at = *starts.get(line.checked_sub(1)? as usize)?;
+        Some((text, at))
     }
     /// Selector → labels of the Module defined at `line` of `file`.
     fn cases(&mut self, file: &str, line: u32) -> std::sync::Arc<HashMap<String, Vec<String>>> {
@@ -304,12 +317,12 @@ pub fn from_source(db: &DesignDb, signal: SignalId, src: &mut SourceCache, need:
             break;
         }
         for hit in crate::trace::trace(db, sig, crate::trace::Role::Driver) {
-            let Some(text) = src.text(&hit.loc.file) else { continue };
+            let Some((text, at)) = src.from_line(&hit.loc.file, hit.loc.line) else { continue };
             let scope = db.signal(hit.signal).and_then(|h| db.scope(h.scope)).map(|s| s.path.as_str()).unwrap_or("");
             let mut more = vec![hit.signal];
             // A site that writes a wider signal (the struct around a field) says nothing of this one.
             let same_width = db.signal(hit.signal).is_some_and(|h| h.width == g.width);
-            if let Some(name) = crate::active::rhs_at(&text, hit.loc.line, hit.loc.col).as_deref().and_then(ident).filter(|_| same_width) {
+            if let Some(name) = crate::active::rhs_at(&text[at..], 1, hit.loc.col).as_deref().and_then(ident).filter(|_| same_width) {
                 if let Some(v) = param_named(db, scope, name) {
                     add(v, name, false);
                 } else if let Some(c) = signal_named(db, scope, name).filter(|c| db.signal(*c).is_some_and(|c| c.width == g.width)) {

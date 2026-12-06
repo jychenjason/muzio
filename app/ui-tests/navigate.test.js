@@ -167,3 +167,30 @@ test("find stays on a new source: matches found again", async () => {
   await until(() => q("#find-count").textContent.endsWith(`/${n}`), `tb_top's ${n} (is ${q("#find-count").textContent})`);
   key("Escape", inp);
 });
+
+test("a narrow hierarchy scrolls sideways, and every row in view still takes the pointer", async () => {
+  const root = document.documentElement, old = [root.style.getPropertyValue("--left-w"), root.style.getPropertyValue("--tree-h")];
+  root.style.setProperty("--left-w", "120px");
+  root.style.setProperty("--tree-h", "90px");
+  try {
+    const scope = await revealScope("tb_top.u_dut");
+    await selectScope(scope);
+    await toggle(scope, true);
+    const tree = q("#tree");
+    await until(() => tree.scrollHeight > tree.clientHeight + 22, "more rows than fit");
+    await until(() => tree.scrollWidth > tree.clientWidth, `wider than the pane (${tree.scrollWidth} > ${tree.clientWidth})`);
+    // Scrolled so the last row in view sits at the bottom edge.
+    tree.scrollTop = tree.scrollHeight;
+    const box = tree.getBoundingClientRect();
+    const rows = qa("#tree .node").filter((n) => { const r = n.getBoundingClientRect(); return r.height && r.top >= box.top && r.bottom <= box.top + tree.clientHeight; });
+    assert(rows.length > 2, `${rows.length} rows in view`);
+    for (const n of rows) {
+      const r = n.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + 30, r.top + r.height / 2);
+      assert(n.contains(hit), `${n.title}: the pointer finds ${hit?.id || hit?.className}`);
+    }
+  } finally {
+    root.style.setProperty("--left-w", old[0]);
+    root.style.setProperty("--tree-h", old[1]);
+  }
+});

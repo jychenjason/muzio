@@ -30,3 +30,31 @@ test("cancelling the range dialog adds nothing", async () => {
   await sleep(300);
   eq(st.tracks.length, 6, "rows");
 });
+
+test("a thousand rows: only those in view are made, and scrolling brings the others", async () => {
+  dblclick(byText("#signals .sigrow .nm", "big").closest(".sigrow"));
+  const dlg = await until(() => q("#range-dialog[open]"), "the range dialog");
+  q("#range-input").value = "0:999";
+  dlg.close("ok");
+  await until(() => st.tracks.length === 1006 && idle(), "a thousand more rows", 30000);
+  const made = qa("#wave-names .row").length;
+  assert(made < 200, `${made} row elements for ${st.tracks.length} rows`);
+  eq(qa("#wave-values .row").length, made, "as many values");
+  const body = q("#wave-body");
+  eq(q("#wave-names").offsetHeight, st.tracks.length * 22, "the column is as tall as all rows");
+  body.scrollTop = body.scrollHeight;
+  body.dispatchEvent(new Event("scroll"));
+  const last = await until(() => qa("#wave-names .row").find((e) => e.textContent.trim() === "tb_top.big[999]"), "the last row made");
+  const r = last.getBoundingClientRect(), b = body.getBoundingClientRect();
+  assert(r.top >= b.top && r.bottom <= b.bottom + 1, `the last row in view (${r.top}..${r.bottom} in ${b.top}..${b.bottom})`);
+  // Its value sits beside it, and its menu is its own.
+  const v = qa("#wave-values .row").find((e) => e.style.top === last.style.top);
+  assert(v, "its value at the same height");
+  last.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.left + 5, clientY: r.top + 5 }));
+  const item = qa("#ctx-menu div").find((d) => /^Copy name/.test(d.textContent));
+  item.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+  await until(() => /tb_top\.big\[999\]/.test(q("#status-msg").textContent), `copied its name (${q("#status-msg").textContent})`);
+  body.scrollTop = 0;
+  body.dispatchEvent(new Event("scroll"));
+  await until(() => qa("#wave-names .row")[0]?.textContent.trim() === "tb_top.flag[0]", "back at the top");
+});

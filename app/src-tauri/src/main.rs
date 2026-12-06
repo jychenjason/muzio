@@ -441,18 +441,14 @@ fn fetch_tracks(app: State<App>, handle: AppHandle, rows: Vec<TrackRow>, radix: 
             }
         }
         drop(tracks);
-        match res {
-            Ok(done) => {
-                for (slot, d) in done {
-                    let key = rows[slot].key.clone();
-                    let _ = handle.emit("track-done", TrackDone { id, key, data: Some(d), cancelled: false });
-                }
-            }
-            Err(_) => {
-                for key in keys {
-                    let _ = handle.emit("track-done", TrackDone { id, key, data: None, cancelled: true });
-                }
-            }
+        // Rows go out together, a few hundred to an event: one event per row costs more than
+        // the rows of a large batch take to draw.
+        let all: Vec<TrackDone> = match res {
+            Ok(done) => done.into_iter().map(|(slot, d)| TrackDone { id, key: rows[slot].key.clone(), data: Some(d), cancelled: false }).collect(),
+            Err(_) => keys.into_iter().map(|key| TrackDone { id, key, data: None, cancelled: true }).collect(),
+        };
+        for chunk in all.chunks(256) {
+            let _ = handle.emit("track-done", chunk);
         }
     });
     Ok(TracksStarted { id, data })
@@ -529,6 +525,12 @@ fn search_progress(app: State<App>) -> Option<(u64, f64)> {
 #[tauri::command]
 fn signal_row(app: State<App>, signal: i64) -> CmdResult<Option<muzio_core::session::SignalRow>> {
     with(&app, |l| Ok(l.session.signal_row(signal)))
+}
+
+/// [`signal_row`] of many signals in one call.
+#[tauri::command]
+fn signal_rows(app: State<App>, signals: Vec<i64>) -> CmdResult<Vec<Option<muzio_core::session::SignalRow>>> {
+    with(&app, |l| Ok(signals.iter().map(|s| l.session.signal_row(*s)).collect()))
 }
 
 #[tauri::command]
@@ -1108,6 +1110,7 @@ fn main() {
             cancel_search,
             search_progress,
             signal_row,
+            signal_rows,
             signal_target,
             wave_target,
             diagnostics,
