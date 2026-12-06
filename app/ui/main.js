@@ -873,7 +873,8 @@ function drawWavesNow() {
   // The canvas covers the visible part of the rows (it stays in view as they scroll); the rows
   // are drawn at their place in the whole list.
   const body = $("wave-body");
-  const fullH = Math.max(rows.length * ROW_H, 40);
+  // Below the last row the canvas still fills the pane, so a click there sets the Cursor too.
+  const fullH = Math.max(rows.length * ROW_H, 40, body.clientHeight);
   $("wave-canvas-wrap").style.height = `${fullH}px`;
   const top = Math.min(body.scrollTop, Math.max(0, fullH - body.clientHeight));
   const viewH = Math.max(40, Math.min(fullH, body.clientHeight));
@@ -943,31 +944,32 @@ function drawRuler() {
   const span = st.view.t1 - st.view.t0;
   const target = span / Math.max(1, w / 90);
   const step = [1, 2, 5].map((m) => m * 10 ** Math.floor(Math.log10(target))).find((s) => s >= target) || 10 ** Math.ceil(Math.log10(target));
-  ctx.strokeStyle = "#5a606b"; ctx.fillStyle = "#8a909b"; ctx.font = "10px monospace"; ctx.textBaseline = "top";
-  for (let t = Math.ceil(st.view.t0 / step) * step; t <= st.view.t1; t += step) {
-    const x = xOf(t, w);
-    ctx.beginPath(); ctx.moveTo(x + 0.5, 14); ctx.lineTo(x + 0.5, 22); ctx.stroke();
-    ctx.fillText(fmtTime(t), x + 2, 2);
-  }
-  // Markers, M1 M2… in time order, with the time between neighbours when it fits.
+  ctx.font = "10px monospace"; ctx.textBaseline = "top";
+  // Marker labels first, M1 M2… in time order, with the time between neighbours when it fits;
+  // a time label that would run into one of them is left out.
   const css = getComputedStyle(document.documentElement);
-  const mc = css.getPropertyValue("--marker").trim(), bg = css.getPropertyValue("--panel").trim() || "#20242b";
-  const label = (txt, x, color) => {
-    const tw = ctx.measureText(txt).width;
-    ctx.fillStyle = bg; ctx.fillRect(x - 1, 1, tw + 3, 12);
-    ctx.fillStyle = color; ctx.fillText(txt, x, 2);
-  };
+  const mc = css.getPropertyValue("--marker").trim();
+  const taken = [], labels = [];
+  const label = (txt, x) => { const tw = ctx.measureText(txt).width; taken.push([x - 4, x + tw + 4]); labels.push([txt, x]); };
   st.markers.forEach((m, i) => {
     const x = xOf(m, w);
     if (i > 0) {
       const xp = xOf(st.markers[i - 1], w), txt = `Δ ${fmtTime(m - st.markers[i - 1])}`;
       const tw = ctx.measureText(txt).width;
-      if (x - xp > tw + 40) label(txt, (xp + x - tw) / 2, mc);
+      if (x - xp > tw + 40) label(txt, (xp + x - tw) / 2);
     }
     if (x < -20 || x > w + 2) return;
     ctx.strokeStyle = mc; vline(ctx, x, 22);
-    label(`M${i + 1}`, x + 2, mc);
+    label(`M${i + 1}`, x + 2);
   });
+  ctx.strokeStyle = "#5a606b"; ctx.fillStyle = "#8a909b";
+  for (let t = Math.ceil(st.view.t0 / step) * step; t <= st.view.t1; t += step) {
+    const x = xOf(t, w), txt = fmtTime(t), tw = ctx.measureText(txt).width;
+    ctx.beginPath(); ctx.moveTo(x + 0.5, 14); ctx.lineTo(x + 0.5, 22); ctx.stroke();
+    if (!taken.some(([a, b]) => x + 2 < b && x + 2 + tw > a)) ctx.fillText(txt, x + 2, 2);
+  }
+  ctx.fillStyle = mc;
+  for (const [txt, x] of labels) ctx.fillText(txt, x, 2);
   ctx.strokeStyle = "#ffd34f";
   vline(ctx, xOf(st.cursor, w), 22);
 }

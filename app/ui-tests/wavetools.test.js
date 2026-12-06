@@ -142,3 +142,15 @@ test("a row brought back is read again for the view of now", async () => {
   click(q("#zoom-fit"));
   await until(loaded, "fit");
 });
+
+test("a click below the last row still sets the Cursor", async () => {
+  const c = q("#wave-canvas"), body = q("#wave-body");
+  assert(c.clientHeight >= body.clientHeight - 2, `the canvas fills the pane (${c.clientHeight} of ${body.clientHeight})`);
+  const b = c.getBoundingClientRect(), y = b.top + st.tracks.length * 22 + 60;
+  assert(y < b.bottom, "there is room below the rows");
+  const x = b.left + ((100 - st.view.t0) / (st.view.t1 - st.view.t0)) * c.clientWidth;
+  c.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0, clientX: x, clientY: y }));
+  document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, clientX: x, clientY: y }));
+  await until(() => Math.abs(st.cursor - 100) <= 2, `Cursor at 100 (${st.cursor})`);
+  eq(body.scrollHeight <= body.clientHeight, true, "no scroll bar for a few rows");
+});
