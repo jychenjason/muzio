@@ -26,7 +26,7 @@ test("double-click in the Signals list adds a row with data", async () => {
   dblclick(byText("#signals .sigrow .nm", "result").closest(".sigrow"));
   await until(() => st.tracks.length === 2 && idle(), "two rows to load");
   eq(waveNames(), ["tb_top.rst_n", "tb_top.result"], "rows");
-  eq(waveValues()[0], "0", "rst_n value at the Cursor");
+  await until(() => waveValues()[0] === "0", `rst_n value at the Cursor (is ${waveValues()[0]})`);
 });
 
 test("clicking the waveform moves the Cursor; values and source follow", async () => {
@@ -41,7 +41,7 @@ test("next and previous edge of rst_n", async () => {
   await until(() => st.cursor <= 2 && waveValues()[0] === "0", "cursor near 0");
   key("ArrowRight");
   await until(() => st.cursor === 12, "rst_n rising at 12 (cursor " + st.cursor + ")");
-  eq(waveValues()[0], "1", "rst_n after its edge");
+  await until(() => waveValues()[0] === "1", `rst_n after its edge (is ${waveValues()[0]})`);
   key("ArrowLeft");
   await until(() => st.cursor === 0, "back to 0");
 });

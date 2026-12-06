@@ -7,7 +7,8 @@ test("an array of 1-bit elements adds a row per element, with data", async () =>
   dblclick(byText("#signals .sigrow .nm", "flag").closest(".sigrow"));
   await until(() => st.tracks.length === 3 && idle(), "three element rows");
   eq(waveNames(), ["tb_top.flag[0]", "tb_top.flag[1]", "tb_top.flag[2]"], "rows");
-  eq(waveValues(), ["0", "1", "0"], "values at 0");
+  // The value column is read after the tracks: wait for it.
+  await until(() => waveValues().join() === "0,1,0", `values at 0 (are ${JSON.stringify(waveValues())})`);
   assert(!qa("#wave-names .row.nodata").length, "an element has no data");
 });
 
