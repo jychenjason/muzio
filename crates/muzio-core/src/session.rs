@@ -67,6 +67,8 @@ pub struct ScopeSource {
     pub module: Option<String>,
     pub file: Option<String>,
     pub line: Option<u32>,
+    /// Shown where `scope` is instantiated (its parent's Module), not its own Module.
+    pub at_instantiation: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -327,7 +329,29 @@ impl Session {
             module: inst.def_name.clone(),
             file: inst.def_loc.as_ref().map(|l| l.file.clone()),
             line: at.map(|l| l.line),
+            at_instantiation: false,
         })
+    }
+
+    /// The source where Instance `scope` is instantiated: its parent's Module, at the line of
+    /// the instantiation, with the parent's values. A Top, a generate block or an Instance
+    /// without a known place: as `scope_source`.
+    pub fn instantiation_source(&self, scope: ScopeId) -> Result<ScopeSource> {
+        let s = self.db.scope(scope).ok_or_else(|| Error::Other(format!("no scope {scope}")))?;
+        let instance = matches!(s.kind.as_str(), "module" | "interface" | "program");
+        match (instance, s.parent, s.loc.as_ref()) {
+            // A Top's parent is the virtual top: no source of its own.
+            (true, Some(parent), Some(loc)) if parent != self.db.virtual_top().id => {
+                let mut src = self.scope_source(parent)?;
+                src.scope = scope;
+                src.scope_path = s.path.clone();
+                src.file = Some(loc.file.clone());
+                src.line = Some(loc.line);
+                src.at_instantiation = true;
+                Ok(src)
+            }
+            _ => self.scope_source(scope),
+        }
     }
 
     /// Values at `time` of every Signal visible in the source of `scope`'s Instance

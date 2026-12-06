@@ -102,6 +102,10 @@ re-index).
   waveform, and the other way round. **Scope sync**: selecting an Instance shows its source.
 
 **Finding and moving around**
+- **An Instance clicked in the hierarchy** (or found by name): its Signals are listed, and the
+  source shows its parent's Module at the line where it is instantiated, with the parent's
+  values. Double-click its name there for its own Module. A Top and a generate block show their
+  own source.
 - **Find in the design**: the box in the Hierarchy title, Enter. It finds Instances, generate
   blocks, packages and Signals of the whole design by name: plain text anywhere in the name, `*`
   and `?` for the whole name, and with a dot the path (`u_dut.r*`). The results are listed in

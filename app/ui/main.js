@@ -158,7 +158,9 @@ function treeNode(s, depth) {
   wrap.append(el, childrenEl);
   treeNodes.set(s.id, { el, childrenEl, loaded: false, node: s, depth });
   el.querySelector(".twist").onclick = (e) => { e.stopPropagation(); toggle(s.id); };
-  el.onclick = () => selectScope(s.id);
+  // An Instance clicked in the hierarchy: where it is instantiated (a double-click on its name
+  // there goes on to its Module).
+  el.onclick = () => selectScope(s.id, { atInstantiation: true });
   el.ondblclick = () => toggle(s.id);
   // Dropped on the waveform: the Instance's signals.
   el.onmousedown = (e) => { if (!e.target.classList.contains("twist")) startDrag(e, { kind: "signal", scope: s.id, label: `${s.path} (signals)` }); };
@@ -191,14 +193,15 @@ async function revealScope(path) {
   }
 }
 
-async function selectScope(id) {
+/// `atInstantiation`: an Instance's source where it is instantiated, not its Module's.
+async function selectScope(id, { atInstantiation = false } = {}) {
   for (const t of treeNodes.values()) t.el.classList.toggle("selected", t.node.id === id);
   st.scope = id;
   const node = treeNodes.get(id)?.node;
   // An interface port shows the interface Instance it connects to.
   const kids = await call("children", { scope: id });
   renderSignals(kids.signals, node);
-  if (st.sync.scope) await showSource(id);
+  if (st.sync.scope) await showSource(id, undefined, atInstantiation);
 }
 
 let shownSignals = { signals: [], node: null };
@@ -247,11 +250,13 @@ function renderSignals(signals, node) {
 // ---------- source view ----------
 const KEYWORDS = new Set("module endmodule interface endinterface package endpackage import input output inout logic wire reg bit int integer always always_ff always_comb always_latch assign begin end if else case endcase for genvar generate endgenerate parameter localparam typedef enum struct packed modport initial posedge negedge or and not function endfunction task endtask return default unique priority".split(" "));
 
-async function showSource(scopeId, line) {
-  const src = await call("scope_source", { scope: scopeId });
+async function showSource(scopeId, line, atInstantiation = false) {
+  const src = await call("scope_source", { scope: scopeId, atInstantiation });
   const changed = !st.source || st.source.file !== src.file || st.source.instance !== src.instance;
   st.source = src;
-  $("source-title").textContent = src.file ? `${src.scope_path}  —  ${src.module ?? ""}  (${src.file})` : src.scope_path || "Source";
+  $("source-title").textContent = !src.file ? src.scope_path || "Source"
+    : src.at_instantiation ? `${src.scope_path}  —  instantiated in ${src.module ?? ""}  (${src.file}:${src.line})`
+    : `${src.scope_path}  —  ${src.module ?? ""}  (${src.file})`;
   // Names of the Signals visible in this Instance's source (own + generate blocks).
   if (changed) {
     st.names = new Map();
@@ -438,7 +443,7 @@ async function findNames(query) {
   const items = [
     ...f.scopes.map((h) => ({
       kind: h.kind === "generate" ? "generate" : h.kind, label: h.path, detail: h.def_name ?? "",
-      act: async () => { const id = await revealScope(h.path); if (id != null) await selectScope(id); },
+      act: async () => { const id = await revealScope(h.path); if (id != null) await selectScope(id, { atInstantiation: true }); },
     })),
     ...f.signals.map((g) => ({
       kind: g.kind === "parameter" ? "param" : g.direction ?? "signal", label: g.path, detail: g.ty,

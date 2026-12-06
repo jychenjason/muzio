@@ -10,10 +10,12 @@ const label = (h) => q(".tx", h).textContent;
 const node = (path) => qa("#tree .node").find((e) => e.title === path);
 const selectedPath = () => q("#tree .node.selected")?.title;
 const hlLine = () => q("#source .ln.hl");
+/// Shows `path`'s own source: its Module's definition (a click in the hierarchy shows where an
+/// Instance is instantiated instead).
 async function open(path) {
   await until(() => node(path), `${path} in the tree`);
-  click(node(path));
-  await until(() => st.source?.scope_path === path && q("#source .ln"), `${path}'s source`);
+  await selectScope(await revealScope(path));
+  await until(() => st.source?.scope_path === path && !st.source.at_instantiation && q("#source .ln"), `${path}'s source`);
 }
 
 test("Messages: the bottom pane's second tab logs the status line; a result counts as unread", async () => {
@@ -63,6 +65,32 @@ test("find in the hierarchy: Instances and Signals of the whole design, listed i
   key("Enter", f);
   await until(() => lastMsg().classList.contains("warn"), "nothing found: a warning");
   click(q('#bottom-tabs .tab[data-tab="wave"]'));
+});
+
+test("an Instance clicked in the hierarchy: its parent's source, at where it is instantiated", async () => {
+  await until(() => node("tb_top"), "the tree");
+  await revealScope("tb_top.u_dut.g_stage[1].u_stage");
+  click(node("tb_top.u_dut"));
+  await until(() => st.source?.scope_path === "tb_top.u_dut" && st.source.at_instantiation, "u_dut at its instantiation");
+  eq(selectedPath(), "tb_top.u_dut", "u_dut selected in the hierarchy");
+  eq(q("#signals-title").textContent.includes("tb_top.u_dut"), true, "its Signals listed");
+  await until(() => hlLine()?.textContent.includes("u_dut ("), `tb_top's line of u_dut (${hlLine()?.textContent})`);
+  assert(/instantiated in tb_top/.test(q("#source-title").textContent), q("#source-title").textContent);
+  assert(q('#source .inst[data-inst="u_dut"]'), "tb_top's source, where u_dut is a link");
+  // One made in a generate loop: in dut's source.
+  click(node("tb_top.u_dut.g_stage[1].u_stage"));
+  await until(() => st.source?.scope_path === "tb_top.u_dut.g_stage[1].u_stage" && Number(hlLine()?.dataset.line) === 17, "dut.sv:17");
+  assert(/instantiated in dut/.test(q("#source-title").textContent), q("#source-title").textContent);
+  // From there, a double-click on the Instance's name: its Module.
+  const inst = q('#source .inst[data-inst="u_stage"]');
+  const [x, y] = center(inst);
+  mouse(inst, "dblclick", x, y, { detail: 2 });
+  await until(() => st.source && !st.source.at_instantiation && st.source.module === "stage", "stage's definition");
+  // The Top and a generate block: their own source, as before.
+  click(node("tb_top"));
+  await until(() => st.source?.scope_path === "tb_top" && !st.source.at_instantiation && st.source.module === "tb_top", "tb_top's own");
+  click(node("tb_top.u_dut.g_stage[1]"));
+  await until(() => st.source?.scope_path === "tb_top.u_dut.g_stage[1]" && Number(hlLine()?.dataset.line) === 16, "the generate block's line");
 });
 
 /// A plain double-click (the harness's dblclick also clicks first, which is what a hand does).

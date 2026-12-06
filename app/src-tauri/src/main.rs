@@ -363,9 +363,11 @@ struct SourceView {
 }
 
 #[tauri::command]
-fn scope_source(app: State<App>, scope: i64) -> CmdResult<SourceView> {
+/// `at_instantiation`: an Instance's source where it is instantiated, not its Module's.
+fn scope_source(app: State<App>, scope: i64, at_instantiation: Option<bool>) -> CmdResult<SourceView> {
     with(&app, |l| {
-        let src = l.session.scope_source(scope).map_err(err)?;
+        let src = if at_instantiation == Some(true) { l.session.instantiation_source(scope) } else { l.session.scope_source(scope) };
+        let src = src.map_err(err)?;
         let text = src.file.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
         Ok(SourceView { src, text })
     })

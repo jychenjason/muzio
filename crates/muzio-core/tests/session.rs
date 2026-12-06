@@ -33,6 +33,28 @@ fn generate_scope_source_is_inside_its_module() {
 }
 
 #[test]
+fn an_instance_shown_where_it_is_instantiated() {
+    let s = session();
+    let path = |p| s.db.scope_by_path(p).unwrap().id;
+    // u_dut: in tb_top's Module, at its line there, with tb_top's values.
+    let src = s.instantiation_source(path("tb_top.u_dut")).unwrap();
+    assert!(src.at_instantiation);
+    assert_eq!(src.scope_path, "tb_top.u_dut");
+    assert_eq!(src.module.as_deref(), Some("tb_top"));
+    assert_eq!(src.instance, path("tb_top"));
+    assert!(src.file.as_deref().unwrap().ends_with("tb/tb_top.sv"));
+    assert_eq!(src.line, Some(9));
+    // An Instance made in a generate loop: in dut's Module, its values those of u_dut.
+    let src = s.instantiation_source(path("tb_top.u_dut.g_stage[1].u_stage")).unwrap();
+    assert_eq!((src.module.as_deref(), src.instance, src.line), (Some("dut"), path("tb_top.u_dut"), Some(17)));
+    // The Top and a generate block: as before.
+    let src = s.instantiation_source(path("tb_top")).unwrap();
+    assert!(!src.at_instantiation && src.module.as_deref() == Some("tb_top"));
+    let src = s.instantiation_source(path("tb_top.u_dut.g_stage[1]")).unwrap();
+    assert!(!src.at_instantiation && src.line == Some(16));
+}
+
+#[test]
 fn annotations_show_values_at_cursor() {
     let mut s = session();
     let dut = s.db.scope_by_path("tb_top.u_dut").unwrap().id;
