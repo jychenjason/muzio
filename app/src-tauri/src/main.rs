@@ -267,6 +267,23 @@ fn reload_wave(app: State<App>) -> CmdResult<OpenInfo> {
     })
 }
 
+/// Loads a Waveform File into the open design, keeping its Design Database (nothing is indexed
+/// again): `path` is absolute or relative to the working directory. On an error the open
+/// waveform, if any, stays.
+#[tauri::command]
+fn load_wave(app: State<App>, path: String) -> CmdResult<OpenInfo> {
+    app.cancel_all();
+    with(&app, |l| {
+        let full = Path::new(&l.req.cwd).join(&path);
+        if !full.is_file() {
+            return Err(format!("no such Waveform File: {}", full.display()));
+        }
+        l.session = Session::open(&l.db_path, Some(&full), l.session.rules.clone()).map_err(err)?;
+        l.req.wave = Some(path);
+        Ok(open_info(l))
+    })
+}
+
 /// Size and modification time of the Waveform File, to notice a re-run of the simulation.
 #[tauri::command]
 fn wave_stamp(app: State<App>) -> CmdResult<Option<(u64, String)>> {
@@ -1102,6 +1119,7 @@ fn main() {
             open_design,
             reindex,
             reload_wave,
+            load_wave,
             children,
             scope_source,
             annotations,

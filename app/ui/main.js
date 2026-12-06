@@ -104,12 +104,17 @@ async function openDesign(req) {
   st.info = await call("open_design", { req });
   afterOpen(req);
 }
-function afterOpen(req) {
-  const i = st.info;
-  const title = [req.filelist && `-f ${req.filelist}`, req.top && `-top ${req.top}`, req.wave].filter(Boolean).join("  ");
+/// The toolbar's label of what is open.
+function showRequest(req) {
+  const title = [req.filelist && `-f ${req.filelist}`, req.top && `-top ${req.top}`, req.wave ?? "(no waveform: Load wave…)"].filter(Boolean).join("  ");
   // Left-to-right marks keep the order inside the right-aligned, start-cut label.
   $("title").textContent = `\u200e${title}\u200e`;
   $("title").title = `${title}\nin ${req.cwd}`;
+  $("btn-reload").disabled = !req.wave;
+}
+function afterOpen(req) {
+  const i = st.info;
+  showRequest(req);
   // A new Waveform File: the next poll takes its state as the one loaded.
   loadedStamp = seenStamp = null;
   if (req.cwd !== cfg.dir) loadSettings(req.cwd);
@@ -2021,6 +2026,33 @@ $("open-dialog").addEventListener("close", async () => {
 });
 $("btn-reindex").onclick = async () => { status("Re-indexing…"); st.info = await call("reindex"); afterOpen(st.lastReq); };
 $("btn-reload").onclick = () => reloadWave("Waveform reloaded");
+$("btn-load-wave").onclick = () => loadWave();
+
+/// Loads a Waveform File (asked for when `path` is not given) into the open design: the rows
+/// shown are read from it, the Cursor and view kept within it.
+async function loadWave(path = null) {
+  const req = st.lastReq;
+  if (!req || !st.info) { status("Open a design first"); return; }
+  const cwd = req.cwd;
+  path ??= await pickPath("file", "Load Waveform File", req.wave ? absolute(req.wave, cwd) : cwd ? `${cwd.replace(/\/$/, "")}/` : null, WAVES);
+  if (!path) return;
+  const rel = relative(path, cwd);
+  let info;
+  try { info = await call("load_wave", { path: rel }); } catch { return; } // the error is on the status line
+  st.info = info;
+  req.wave = rel;
+  showRequest(req);
+  loadedStamp = seenStamp = null;
+  st.view = { t0: 0, t1: Math.max(1, info.end_time) };
+  st.cursor = Math.min(st.cursor, info.end_time);
+  // The Session is new: the aliases set by hand go to it again.
+  for (const [id, names] of st.aliases) await call("alias_set", { signals: [id], names });
+  for (const t of st.tracks) { t.row = (await call("signal_row", { signal: t.row.id })) ?? t.row; t.loading = { id: null, progress: 0 }; }
+  renderWaveRows();
+  await refetchTracks();
+  await refreshAnnotations();
+  status(`Loaded ${basename(path)}: end time ${fmtTime(info.end_time)}` + (info.auto_rules.length ? `; binding root offset ${info.auto_rules.map((r) => r.wave_scope + "→" + r.design_scope).join(", ")}` : ""));
+}
 $("btn-editor").onclick = () => {
   if (!st.source?.file) return;
   const hl = $("source").querySelector(".ln.hl");
@@ -2147,6 +2179,8 @@ async function reloadWave(reason) {
   try { st.info = await call("reload_wave"); }
   catch { loadedStamp = stamp; return; } // keep the old data; try again when the file changes
   loadedStamp = stamp;
+  // The Session is new: the aliases set by hand go to it again.
+  for (const [id, names] of st.aliases) await call("alias_set", { signals: [id], names });
   if (whole) st.view = { t0: 0, t1: Math.max(1, st.info.end_time) };
   st.cursor = Math.min(st.cursor, st.info.end_time);
   for (const t of st.tracks) t.row = (await call("signal_row", { signal: t.row.id })) ?? t.row;

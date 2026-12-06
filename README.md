@@ -75,7 +75,7 @@ muzio -f run.f -top tb_top -wave sim.fst
 |---|---|
 | `-f <filelist>` | the design's files, `+incdir+`, `+define+` (as for a simulator) |
 | `-top <module>` | the Top to elaborate (also `--top`) |
-| `-wave <file>` | VCD or FST (also `--wave`, `-ssf`) |
+| `-wave <file>` | VCD or FST (also `--wave`, `-ssf`); optional: see **Load wave…** below |
 | `-vtop <map>` | Scope Binding Rules, one `wave_scope design_scope` per line (`#` comments) |
 | `-session <x.muzio>` | reopen a saved Session (design, waveform, rows, cursor, view) |
 | `--version` | print the version (also in the window title and **Settings…**) |
@@ -84,6 +84,12 @@ With no options, **Open…** asks for the same things. The first open of a desig
 indexer and caches its Design Database in `~/.cache/muzio/`; later opens of the same filelist and
 Top reuse it until a source file changes (the app then marks the design **Stale** and offers to
 re-index).
+
+**RTL first, waveform later.** Leave out `-wave` (or the Open dialog's Waveform File) to browse
+the design alone; rows added show `(no data)`. **Load wave…** in the toolbar then loads a VCD or
+FST into the open design without indexing it again: the rows shown are read from it, aliases set
+by hand are kept, and **Reload wave** and the reload when the file changes on disk apply to it.
+Loading another file the same way switches to it.
 
 `MUZIO_EDITOR` sets the command for **Open in editor**, with `{file}` and `{line}`
 (default `code -g {file}:{line}`).
