@@ -35,7 +35,11 @@ button:disabled:hover { border-color: var(--line); }
 .menu-pop > button.check.checked::before { content: "✓"; position: absolute; left: 14px; color: var(--accent); }
 .menu-pop .key { margin-left: auto; padding-left: 24px; color: var(--dim); }
 .menu-pop hr { border: none; border-top: 1px solid var(--line); margin: 3px 0; }
-#toolbar > #title { margin-left: auto; color: var(--dim); flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; direction: rtl; text-align: left; }
+#about-dialog .about-head { display: flex; gap: 14px; align-items: center; margin-bottom: 10px; }
+#about-dialog h2 { margin: 0 0 2px; }
+#about-table td { padding: 1px 14px 1px 0; vertical-align: top; }
+#about-table td:first-child { color: var(--dim); }
+#about-table td:last-child { user-select: text; }
 #stale { background: #5a4310; padding: 4px 8px; }
 main { display: grid; grid-template-columns: var(--left-w) minmax(0, 1fr); min-height: 0; }
 #left { display: grid; grid-template-rows: auto var(--tree-h) auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; border-right: 1px solid var(--line); position: relative; }

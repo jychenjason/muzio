@@ -44,13 +44,16 @@
           <hr />
           <button id="btn-settings" title="Fonts, layout and version (saved in muzio.rc of the working directory)">Settings…</button>
         </div></div>
+      <div class="menu"><button type="button" class="menu-top">Help</button>
+        <div class="menu-pop" hidden>
+          <button id="btn-about">About muzio…</button>
+        </div></div>
     </nav>
     <span class="sep"></span>
     <label>Radix <select id="radix">
       <option value="hex">hex</option><option value="dec">dec</option>
       <option value="signed">signed</option><option value="bin">bin</option>
     </select></label>
-    <span id="title"></span>
   </header>
   <div id="stale" hidden>
     <span id="stale-msg"></span> <button id="btn-reindex">Re-index</button>
@@ -176,6 +179,14 @@
         <button type="button" id="alias-clear">Clear</button>
       </div>
       <menu><button value="cancel">Cancel</button><button value="ok" id="alias-ok">Apply</button></menu>
+    </form>
+  </dialog>
+  <dialog id="about-dialog">
+    <form method="dialog">
+      <div class="about-head"><img src="logo.png" alt="" width="72" height="72" />
+        <div><h2>muzio</h2><div class="hint">SystemVerilog RTL and waveform debugger</div></div></div>
+      <table id="about-table"></table>
+      <menu><button type="button" id="about-copy" title="Copy these lines, e.g. for a bug report">Copy</button><button value="ok" autofocus>OK</button></menu>
     </form>
   </dialog>
   <dialog id="exit-dialog">

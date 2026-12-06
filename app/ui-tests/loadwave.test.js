@@ -3,12 +3,14 @@
 // The design opened without a Waveform File; one loaded later from the UI.
 
 const path = (p) => invoke("signal_by_path", { path: p });
+const msgTexts = () => qa("#msg-list .msg .text").map((m) => m.textContent);
 
 test("RTL first: no waveform, rows without data, Reload off", async () => {
   await until(() => st.info && qa("#tree .node").length > 1, "loaded");
   eq(st.info.wave, null, "no Waveform File");
   assert(q("#btn-reload").disabled, "Reload wave off");
-  assert(/no waveform/.test(q("#title").textContent), q("#title").textContent);
+  assert(!q("#title"), "no label beside the menus");
+  assert(msgTexts().some((t) => /^-f run\.f  -top tb_top  \(no waveform: File ▸ Load wave…\)  \(in \/.*golden\/basic\)$/.test(t)), `what is open, in Messages: ${msgTexts().join(" | ")}`);
   await addSignals([await path("tb_top.clk"), await path("tb_top.result")]);
   assert(st.tracks.every((t) => !t.row.bound), "rows without data");
   await setAlias([await path("tb_top.result")], [[0, "ZERO"]]);
@@ -19,7 +21,7 @@ test("Load wave… loads one into the open design: rows read, values, aliases ke
   eq(st.info.wave, "sim.fst", "loaded");
   eq(st.info.end_time, 130, "its end time");
   assert(!q("#btn-reload").disabled, "Reload wave on");
-  assert(/sim\.fst/.test(q("#title").textContent), q("#title").textContent);
+  assert(/^-f run\.f  -top tb_top  \/.*golden\/basic\/sim\.fst  \(in /.test(msgTexts().filter((t) => t.startsWith("-f ")).at(-1)), "the Waveform File, in full, in Messages");
   await until(loaded, "rows read");
   assert(st.tracks.every((t) => t.row.bound), "the rows now have data");
   assert(st.tracks[0].track.changes.length > 5, "clk's changes");

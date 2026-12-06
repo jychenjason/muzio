@@ -105,11 +105,10 @@ async function openDesign(req) {
   afterOpen(req);
 }
 /// The toolbar's label of what is open.
+/// What is open, to Messages: the design (filelist, Top), the Waveform File, the directory.
 function showRequest(req) {
-  const title = [req.filelist && `-f ${req.filelist}`, req.top && `-top ${req.top}`, req.wave ?? "(no waveform: Load wave…)"].filter(Boolean).join("  ");
-  // Left-to-right marks keep the order inside the right-aligned, start-cut label.
-  $("title").textContent = `\u200e${title}\u200e`;
-  $("title").title = `${title}\nin ${req.cwd}`;
+  const what = [req.filelist && `-f ${req.filelist}`, req.top && `-top ${req.top}`, req.wave ? absolute(req.wave, req.cwd) : "(no waveform: File ▸ Load wave…)"].filter(Boolean).join("  ");
+  logMsg(`${what}  (in ${req.cwd})`);
   $("btn-reload").disabled = !req.wave;
 }
 function afterOpen(req) {
@@ -1501,6 +1500,27 @@ function closePrompt() { return invoke("close_prompt"); }
 function exitApp() { return invoke("exit_app"); }
 $("exit-dialog").addEventListener("close", () => { if ($("exit-dialog").returnValue === "exit") exitApp(); });
 $("btn-exit").onclick = askExit;
+
+// Help > About: the logo, the version and the build.
+async function showAbout() {
+  const a = await invoke("about_info");
+  const webkit = /AppleWebKit\/([\d.]+)/.exec(navigator.userAgent)?.[1];
+  const rows = [
+    ["Version", a.version],
+    ["Built", `${a.build_time} (${a.profile})`],
+    ["Commit", a.commit],
+    ["Platform", a.target],
+    ["Tauri", a.tauri],
+    ["WebKit", webkit ?? "unknown"],
+    ["slang", a.slang],
+    ["License", a.license],
+    ["Home", a.homepage],
+  ];
+  $("about-table").innerHTML = rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("");
+  $("about-copy").onclick = () => { call("copy_text", { text: `muzio ${a.version}\n` + rows.slice(1).map(([k, v]) => `${k}: ${v}`).join("\n") }); status("About: copied", false); };
+  $("about-dialog").showModal();
+}
+$("btn-about").onclick = showAbout;
 window.__TAURI__.event.listen("close-requested", () => { closePrompt(); askExit(); });
 
 // The menu bar: a click on a name opens its list (below it, kept in the window); while one is

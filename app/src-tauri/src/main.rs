@@ -955,6 +955,35 @@ fn app_version() -> &'static str {
     VERSION
 }
 
+/// What About shows: the version and how this program was built.
+#[derive(Serialize)]
+struct AboutInfo {
+    version: &'static str,
+    build_time: &'static str,
+    commit: &'static str,
+    target: String,
+    profile: &'static str,
+    tauri: &'static str,
+    slang: &'static str,
+    license: &'static str,
+    homepage: &'static str,
+}
+
+#[tauri::command]
+fn about_info() -> AboutInfo {
+    AboutInfo {
+        version: VERSION,
+        build_time: env!("MUZIO_BUILD_TIME"),
+        commit: env!("MUZIO_COMMIT"),
+        target: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+        profile: if cfg!(debug_assertions) { "debug" } else { "release" },
+        tauri: tauri::VERSION,
+        slang: env!("MUZIO_SLANG"),
+        license: env!("CARGO_PKG_LICENSE"),
+        homepage: "https://github.com/jychenjason/muzio",
+    }
+}
+
 /// Settings file of a working directory: `muzio.rc`, one `key = value` per line, `#` comments.
 const RC_NAME: &str = "muzio.rc";
 const RC_HEADER: &str = "# muzio settings for this working directory: one `key = value` per line, # starts a comment.\n\
@@ -1187,7 +1216,8 @@ fn main() {
             filelist_modules,
             ui_test_report,
             close_prompt,
-            exit_app
+            exit_app,
+            about_info
         ])
         .run(tauri::generate_context!())
         .expect("error while running muzio");

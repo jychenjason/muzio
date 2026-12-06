@@ -78,7 +78,7 @@ muzio -f run.f -top tb_top -wave sim.fst
 | `-wave <file>` | VCD or FST (also `--wave`, `-ssf`); optional: see **Load wave…** below |
 | `-vtop <map>` | Scope Binding Rules, one `wave_scope design_scope` per line (`#` comments) |
 | `-session <x.muzio>` | reopen a saved Session (design, waveform, rows, cursor, view) |
-| `--version` | print the version (also in the window title and **Tools ▸ Settings…**) |
+| `--version` | print the version (also in the window title and **Help ▸ About muzio…**, with the build time and commit) |
 
 With no options, **File ▸ Open…** asks for the same things. The first open of a design runs the
 indexer and caches its Design Database in `~/.cache/muzio/`; later opens of the same filelist and
@@ -100,8 +100,10 @@ Loading another file the same way switches to it.
 (Ctrl+Q; asks first, as the window's close button does).
 **Edit**: Undo, Redo, Find in source (Ctrl+F), Go to line (Ctrl+G). **View**: Source values, the
 three syncs (below), the Waveform or Messages tab. A check marks what is shown: the tab, and
-Find or Go to line while its box is open. **Tools**: Scope bindings…, Settings…. The
-**Radix** stays on the bar beside them.
+Find or Go to line while its box is open. **Tools**: Scope bindings…, Settings…. **Help**: About muzio… (logo, version, build time,
+commit, platform, Tauri, WebKit and slang versions; **Copy** for a bug report). The
+**Radix** stays on the bar beside them. What is open (filelist, Top, the Waveform File in full, the directory) is written to
+Messages when it opens or a waveform is loaded.
 
 **Hierarchy and source**
 - Click an Instance to see its source and its Signals; double-click to expand it.

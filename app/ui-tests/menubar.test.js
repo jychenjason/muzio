@@ -9,7 +9,7 @@ const items = (pop) => [...pop.children].filter((c) => c.tagName !== "HR").map((
 
 test("the menu bar lists File, Edit, View and Tools; the toolbar keeps only Radix", async () => {
   await until(() => st.info && qa("#tree .node").length > 2, "loaded");
-  eq(tops().map((b) => b.textContent), ["File", "Edit", "View", "Tools"]);
+  eq(tops().map((b) => b.textContent), ["File", "Edit", "View", "Tools", "Help"]);
   eq([...q("#toolbar").querySelectorAll(":scope > button, :scope > label > input[type=checkbox]")].length, 0, "no loose buttons or checkboxes");
   assert(q("#radix").closest("#toolbar") && !q("#radix").closest(".menu-pop"), "Radix stays on the bar");
   mouse(topNamed("File"), "mousedown", 0, 0);
@@ -80,4 +80,21 @@ test("File ▸ Exit, Ctrl+Q and the window's X ask first; Cancel or Esc stays, E
     click(q("#exit-ok"));
     await until(() => calls.includes("exit_app"), "Exit exits");
   } finally { [exitApp, closePrompt] = real; if (q("#exit-dialog").open) q("#exit-dialog").close(); }
+});
+
+test("Help ▸ About shows the logo, the version and the build", async () => {
+  mouse(topNamed("Help"), "mousedown", 0, 0);
+  eq(items(openPop()[0]), ["About muzio…"]);
+  click(q("#btn-about"));
+  const d = q("#about-dialog");
+  await until(() => d.open && qa("#about-table tr").length, "About");
+  const img = q("#about-dialog img");
+  await until(() => img.complete && img.naturalWidth > 0, "the logo drawn");
+  const row = Object.fromEntries(qa("#about-table tr").map((r) => [...r.children].map((c) => c.textContent)));
+  eq(row.Version, await invoke("app_version"), "the version");
+  assert(/^\d{4}-\d\d-\d\d \d\d:\d\d UTC \((release|debug)\)$/.test(row.Built), `build time: ${row.Built}`);
+  assert(/^([0-9a-f]{9}\+?|unknown)$/.test(row.Commit), `commit: ${row.Commit}`);
+  assert(/^linux-/.test(row.Platform) && /^2\./.test(row.Tauri) && /^v\d+/.test(row.slang), JSON.stringify(row));
+  eq(row.License, "Apache-2.0");
+  d.close();
 });
