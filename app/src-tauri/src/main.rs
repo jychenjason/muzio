@@ -512,6 +512,8 @@ struct TrackRow {
     key: String,
     signal: i64,
     fields: bool,
+    /// Some of the signal's bits instead of all.
+    slice: Option<muzio_core::session::Slice>,
 }
 
 /// Fetches the Tracks (and struct fields) of waveform rows for `view`. Rows whose signal must be
@@ -524,8 +526,8 @@ fn fetch_tracks(app: State<App>, handle: AppHandle, rows: Vec<TrackRow>, radix: 
         app.cancel_track(&r.key);
     }
     let id = app.next_search.fetch_add(1, Ordering::Relaxed) + 1;
-    let req: Vec<_> = rows.iter().map(|r| (r.signal, r.fields)).collect();
-    let (data, job) = with(&app, |l| l.session.fetch_tracks(&req, radix, view).map_err(err))?;
+    let req: Vec<_> = rows.iter().map(|r| muzio_core::session::RowRequest { signal: r.signal, fields: r.fields, slice: r.slice }).collect();
+    let (data, job) = with(&app, |l| l.session.fetch_rows(&req, radix, view).map_err(err))?;
     let Some(job) = job else { return Ok(TracksStarted { id, data }) };
     let ctl = Arc::new(Control::default());
     let keys: Vec<String> = job.slots().map(|i| rows[i].key.clone()).collect();
@@ -570,8 +572,10 @@ fn track_progress(app: State<App>) -> Vec<(String, f64)> {
 }
 
 #[tauri::command]
-fn values_at(app: State<App>, signals: Vec<i64>, time: u64, radix: Radix) -> CmdResult<Vec<Option<String>>> {
-    with(&app, |l| Ok(l.session.values_at(&signals, time, radix)))
+fn values_at(app: State<App>, signals: Vec<i64>, slices: Option<Vec<Option<muzio_core::session::Slice>>>, time: u64, radix: Radix) -> CmdResult<Vec<Option<String>>> {
+    let slices = slices.unwrap_or_default();
+    let rows: Vec<_> = signals.iter().enumerate().map(|(i, s)| (*s, slices.get(i).copied().flatten())).collect();
+    with(&app, |l| Ok(l.session.values_of(&rows, time, radix)))
 }
 
 #[derive(Serialize)]

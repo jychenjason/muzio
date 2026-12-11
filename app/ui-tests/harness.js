@@ -61,7 +61,9 @@ function waveX(t) {
   return r.left + ((t - st.view.t0) / (st.view.t1 - st.view.t0)) * c.clientWidth;
 }
 // The app's state, as tests read it.
-const waveNames = () => qa("#wave-names .row").map((e) => e.textContent.trim());
+// Rows' names without their arrow and ranges.
+const rowText = (e) => (q(".nm", e) ?? e).firstChild.textContent.trim();
+const waveNames = () => qa("#wave-names .row").map((e) => (e.classList.contains("group") ? e.textContent.trim() : rowText(e)));
 const waveValues = () => qa("#wave-values .row").map((e) => e.textContent.trim());
 const loaded = () => st.tracks.length > 0 && st.tracks.every((t) => !t.loading && t.track);
 const idle = () => loaded() && !search;

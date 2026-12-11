@@ -65,6 +65,8 @@ pub struct Signal {
     pub direction: Option<String>,
     pub ty: String,
     pub width: u32,
+    /// Its ranges, evaluated: the unpacked ones, `|`, the packed ones (`[0:1]|[7:0]`).
+    pub dims: String,
     pub type_id: Option<TypeId>,
     pub loc: Option<Loc>,
     pub elements: Vec<SignalId>,
@@ -239,9 +241,11 @@ impl DesignDb {
         }
 
         let mut signals = HashMap::new();
-        let mut stmt = c.prepare(
-            "SELECT id,scope_id,parent_signal_id,name,path,kind,direction,type,width,type_id,file,line,col FROM signals ORDER BY id",
-        )?;
+        const COLS: &str = "SELECT id,scope_id,parent_signal_id,name,path,kind,direction,type,width,type_id,file,line,col";
+        // A database written before the ranges were kept has no dims.
+        let mut stmt = c
+            .prepare(&format!("{COLS},dims FROM signals ORDER BY id"))
+            .or_else(|_| c.prepare(&format!("{COLS},'' FROM signals ORDER BY id")))?;
         let mut sig_order = Vec::new();
         for r in stmt.query_map([], |r| {
             Ok(Signal {
@@ -254,6 +258,7 @@ impl DesignDb {
                 direction: r.get(6)?,
                 ty: r.get(7)?,
                 width: r.get::<_, i64>(8)? as u32,
+                dims: r.get(13)?,
                 type_id: r.get(9)?,
                 loc: loc(&files_by_id, r.get(10)?, r.get(11)?, r.get(12)?),
                 elements: vec![],
@@ -452,6 +457,12 @@ impl DesignDb {
             direction: parent.direction.clone(),
             ty: a.ty.clone(),
             width: a.width,
+            // One unpacked range less.
+            dims: match (parent.dims.starts_with('['), parent.dims.find(']')) {
+                (true, Some(i)) => parent.dims[i + 1..].to_string(),
+                (_, Some(i)) => format!("|{}", &parent.dims[i + 1..]),
+                _ => parent.dims.clone(),
+            },
             type_id: a.type_id,
             loc: parent.loc.clone(),
             elements: vec![],

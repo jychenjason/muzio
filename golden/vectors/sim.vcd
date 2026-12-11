@@ -1,0 +1,33 @@
+$timescale 1ns $end
+$scope module tb_top $end
+$var logic 1 a bit1 $end
+$var logic 8 b par [7:0] $end
+$var logic 12 c mac [11:0] $end
+$var logic 8 d td [7:0] $end
+$var logic 2 e state [1:0] $end
+$var logic 4 f up [0:3] $end
+$var logic 8 g two [7:0] $end
+$var logic 8 h mem[0] [7:0] $end
+$var logic 8 i mem[1] [7:0] $end
+$var logic 32 j n [31:0] $end
+$upscope $end
+$enddefinitions $end
+#0
+0a
+b00000101 b
+b000000000001 c
+b00000000 d
+b00 e
+b1000 f
+b10100011 g
+b00010001 h
+b00100010 i
+b0 j
+#10
+1a
+b00000100 b
+b0111 f
+b11110011 g
+#20
+b00100011 i
+#30

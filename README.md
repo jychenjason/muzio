@@ -46,7 +46,7 @@ cd app/src-tauri && cargo build --release      # → target/release/muzio
 - `muzio-<version>-linux-x86_64.tar.gz`: install for yourself, **without root**:
 
   ```sh
-  tar xzf muzio-0.11.0-linux-x86_64.tar.gz && cd muzio-0.11.0-linux-x86_64
+  tar xzf muzio-0.11.1-linux-x86_64.tar.gz && cd muzio-0.11.1-linux-x86_64
   ./install.sh                  # asks for the directory (Enter: ~/.local), shows where files go, asks to confirm
   ./install.sh ~/tools/muzio       # the directory given; still confirms
   ./install.sh -y [DIR]         # no questions (scripts): DIR, else ~/.local
@@ -58,7 +58,7 @@ cd app/src-tauri && cargo build --release      # → target/release/muzio
   system library is missing (WebKitGTK 4.1 and SQLite must be installed on the machine; on
   Ubuntu desktops they usually are).
 - `muzio_<version>_amd64.deb`: for the whole machine, with root:
-  `sudo apt install ./dist/muzio_0.11.0_amd64.deb`.
+  `sudo apt install ./dist/muzio_0.11.1_amd64.deb`.
 
 The app looks for the indexer in this order: `$MUZIO_INDEX`, `muzio-index` next to the `muzio`
 executable, then `build/indexer/muzio-index` of the source tree it was built from.
@@ -185,7 +185,7 @@ Messages when it opens or a waveform is loaded.
 | add a signal | drag it from the source or Signals list, or double-click it |
 | add an Instance's signals | drag the Instance from the hierarchy |
 | elements of a large array | add the array: it asks for an index or a range `a:b` (arrays of more than 4096 elements) |
-| jump to the declaration | drag a row onto the source, or double-click it |
+| jump to the declaration | drag a row onto the source, or double-click a single-bit one |
 | Cursor | click; with **Snap to changes** on, a click on a signal's row puts it on that signal's nearest change in view |
 | zoom to a span | drag across the waves (left button); the Cursor stays |
 | Marker | **M** (at the Cursor) or Shift-click; named M1, M2… in time order on the ruler, with the time between neighbours; the readout gives the Cursor's time from the nearest |
@@ -201,11 +201,11 @@ Messages when it opens or a waveform is loaded.
 | select rows | click; Ctrl+click adds or takes away one, Shift+click the rows from the last one clicked |
 | remove rows | select, Delete (of several rows of one signal, only those selected) |
 | names without their hierarchy | **hierarchy** off beside **Signal**, or **H**; rows drag and go to their declaration as before |
-| the rest of a long name | the scroll bar under the names column, or Shift + wheel over it |
+| the start of a long name (names end at the right) | the scroll bar under the names column, or Shift + wheel over it |
 | move rows | drag them up or down within the names column (a line shows where they go); the selected rows go together. Dragged out of the column onto the source, a row goes to its declaration |
 | groups of rows | select rows, **G** (or right-click, **Group rows…**), name it: see below |
 | other times when zoomed in | the scroll bar under the waves (shown unless at **Fit**): drag its thumb, click beside it for a page, or turn the wheel on it; Shift+wheel on the waves |
-| struct fields | click the row's ▸ |
+| the bits or elements of a vector or array, struct fields | double-click the row, or click its ▸: one dimension opens (`sig[3:0]` to `sig[0]` … `sig[3]`), and each of them in turn. An array without data of its own is added open |
 | names for values (Alias) | right-click a row, **Alias…**: see below |
 | draw time readout | Ctrl+Shift+F |
 

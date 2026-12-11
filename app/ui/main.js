@@ -853,7 +853,9 @@ let nextTrackKey = 0;
 // Rows fetched together are read in one job, in one pass over the file.
 async function fetchTracks(ts, view = viewReq()) {
   if (!ts.length) return;
-  const rows = ts.map((t) => ({ key: t.key, signal: t.row.id, fields: !!(t.expanded || t.fields) }));
+  for (const t of ts) await makeKids(t);
+  ts = withKids(ts);
+  const rows = ts.map((t) => ({ key: t.key, signal: t.row.id, fields: !t.slice && !!(t.expanded || t.fields), slice: t.slice }));
   const r = await call("fetch_tracks", { rows, radix: st.radix, view });
   ts.forEach((t, i) => {
     if (r.data[i]) { applyTrack(t, r.data[i]); return; }
@@ -874,7 +876,7 @@ function renderSoon() {
   requestAnimationFrame(() => { renderQueued = false; renderWaveRows(); });
 }
 function trackDone(d) {
-  const t = st.tracks.find((x) => x.key === d.key);
+  const t = withKids(st.tracks).find((x) => x.key === d.key);
   if (!t || !t.loading || t.loading.id !== d.id) return false;
   if (d.cancelled) t.loading = null; else applyTrack(t, d.data);
   // A batch ends with one event per row: render once for all of them.
@@ -883,14 +885,66 @@ function trackDone(d) {
 }
 onJobDone("track-done", trackDone);
 setInterval(async () => {
-  if (!st.tracks.some((t) => t.loading)) return;
+  if (!withKids(st.tracks).some((t) => t.loading)) return;
   const list = await invoke("track_progress").catch(() => []);
   const byKey = new Map(list);
-  for (const t of st.tracks) if (t.loading && byKey.has(t.key)) t.loading.progress = byKey.get(t.key);
+  for (const t of withKids(st.tracks)) if (t.loading && byKey.has(t.key)) t.loading.progress = byKey.get(t.key);
   drawWaves();
 }, 150);
 
-/// Adds a row for each of `ids` (an unpacked array adds its elements) and reads them together.
+// ---------- rows that open: a vector or array to one dimension's elements, a struct to its fields ----------
+// A row's elements are rows of their own below it, `kids`: Signals (an unpacked array's elements)
+// or bits of its Signal (`slice`), and open in turn. `suffix`: what they add to the row's name.
+const newTrack = (row, more = {}) => ({ key: `t${++nextTrackKey}`, row, track: { changes: [], wave_path: null }, expanded: false, fields: null, kids: null, value: null, loading: null, ...more });
+const MAX_KIDS = 4096;
+const rangesOf = (text) => [...text.matchAll(/\[(-?\d+):(-?\d+)\]/g)].map((m) => [Number(m[1]), Number(m[2])]);
+/// {unpacked, packed}: the ranges of row `t`, outermost first.
+function dimsOf(t) {
+  if (t.slice) return { unpacked: [], packed: t.packed };
+  const [u, p = ""] = (t.row.dims ?? "").split("|");
+  return { unpacked: rangesOf(u), packed: rangesOf(p) };
+}
+const dimsText = (t) => { const d = dimsOf(t); return [...d.unpacked, ...d.packed].map(([l, r]) => `[${l}:${r}]`).join(""); };
+const rangeSize = ([l, r]) => Math.abs(l - r) + 1;
+/// How row `t` opens: "elements" (Signals), "fields" (of a struct), "bits", or null.
+function opens(t) {
+  const d = dimsOf(t);
+  if (!t.slice && t.row.elements.length && (d.unpacked.length || !t.row.bound)) return "elements";
+  if (!t.slice && t.row.is_struct) return "fields";
+  const n = d.unpacked.length || !d.packed.length ? 0 : rangeSize(d.packed[0]);
+  return n > 1 && n <= MAX_KIDS ? "bits" : null;
+}
+/// Makes the elements of `t`, when it is open, and of those of them that are.
+async function makeKids(t) {
+  if (!t.expanded) return;
+  const how = opens(t);
+  if (!t.kids && how === "elements") {
+    const rows = await call("signal_rows", { signals: t.row.elements });
+    t.kids = rows.filter(Boolean).map((row) => newTrack(row, { suffix: (t.suffix ?? "") + row.path.slice(t.row.path.length) }));
+  } else if (!t.kids && how === "bits") {
+    const [[l, r], ...packed] = dimsOf(t).packed;
+    const width = packed.reduce((n, d) => n * rangeSize(d), 1), kids = [];
+    for (let i = Math.min(l, r); i <= Math.max(l, r); i++) {
+      const slice = { lsb: (t.slice?.lsb ?? 0) + Math.abs(i - r) * width, width };
+      kids.push(newTrack(t.row, { slice, packed, suffix: `${t.suffix ?? ""}[${i}]` }));
+    }
+    t.kids = kids;
+  }
+  for (const k of t.kids ?? []) await makeKids(k);
+}
+/// Rows `ts` and the elements shown below them.
+function withKids(ts) {
+  return ts.flatMap((t) => (t.expanded && t.kids ? [t, ...withKids(t.kids)] : [t]));
+}
+async function toggleRow(t) {
+  if (!opens(t)) return;
+  t.expanded = !t.expanded;
+  if (t.expanded) { await fetchTracks([t]); await refreshValues(); }
+  renderWaveRows();
+}
+
+/// Adds a row for each of `ids` (an array without data of its own is opened to its elements) and
+/// reads them together.
 async function addSignals(ids, { fetch = true } = {}) {
   // A Session being restored is not an edit to undo.
   if (fetch && ids.length) remember();
@@ -899,10 +953,10 @@ async function addSignals(ids, { fetch = true } = {}) {
   const rowsOf = (list) => (list.length ? call("signal_rows", { signals: list }) : []);
   const push = async (row) => {
     if (!row) return;
-    if (row.elements.length && !row.bound) { for (const e of await rowsOf(row.elements)) await push(e); return; }
     // An array too large to list its elements: the user picks which.
     if (row.lazy_range && !row.bound) { for (const e of await rowsOf(await pickElements(row))) await push(e); return; }
-    const t = { key: `t${++nextTrackKey}`, row, track: { changes: [], wave_path: null }, expanded: false, fields: null, value: null, loading: null };
+    const t = newTrack(row);
+    t.expanded = fetch && !row.bound && row.elements.length > 0;
     st.tracks.push(t);
     added.push(t);
   };
@@ -915,7 +969,7 @@ async function addSignals(ids, { fetch = true } = {}) {
   await refreshValues();
   renderWaveRows();
   const row = added[0].row;
-  status(added.length > 1 ? `Added ${added.length} signals` : row.bound ? `Added ${row.path}` : `${row.path} is Unbound: no data in the Waveform File`);
+  status(added.length > 1 ? `Added ${added.length} signals` : row.bound || row.elements.length ? `Added ${row.path}` : `${row.path} is Unbound: no data in the Waveform File`);
   return added;
 }
 const addSignal = (id) => addSignals([id]);
@@ -964,13 +1018,14 @@ async function refetchTracks() {
   try { await refetching; } finally { refetching = null; }
 }
 
-/// A row of a signal (not a group's header nor a struct field).
+/// A row of a signal (not a group's header, a struct field or an element of a row).
 const isTrack = (r) => !!(r && r.t && !r.field);
 /// Values at the Cursor for the value column (the Cursor may lie outside the drawn window).
 async function refreshValues() {
   if (!st.tracks.length) return;
-  const vals = await call("values_at", { signals: st.tracks.map((t) => t.row.id), time: Math.round(st.cursor), radix: st.radix });
-  st.tracks.forEach((t, i) => (t.value = vals[i]));
+  const ts = withKids(st.tracks);
+  const vals = await call("values_at", { signals: ts.map((t) => t.row.id), slices: ts.map((t) => t.slice ?? null), time: Math.round(st.cursor), radix: st.radix });
+  ts.forEach((t, i) => (t.value = vals[i]));
 }
 
 // Redraw at once with the data at hand; fetch the new window once the view settles.
@@ -982,7 +1037,7 @@ function viewChanged() {
 }
 
 /// Flattened visible rows: a header for each group, tracks (not those of a collapsed group), plus
-/// struct fields of expanded tracks.
+/// the fields or elements of those open (`field`: what the row is of its track; `sub`: the element).
 function visibleRows() {
   const rows = [];
   let last = null;
@@ -993,7 +1048,16 @@ function visibleRows() {
     }
     if (t.group?.collapsed) return;
     rows.push({ ti: i, name: t.row.path, changes: t.track.changes, width: t.row.width, t });
-    if (t.expanded && t.fields) for (const [n, ch] of t.fields) rows.push({ ti: i, field: n, name: n, changes: ch, width: 2 });
+    const below = (p, depth) => {
+      if (!p.expanded) return;
+      const how = opens(p);
+      if (how === "fields") for (const [n, ch] of p.fields ?? []) rows.push({ ti: i, field: n, name: n, changes: ch, width: 2, depth, t });
+      else if (how) for (const k of p.kids ?? []) {
+        rows.push({ ti: i, field: k.suffix, sub: k, name: k.suffix, changes: k.track.changes, width: k.slice?.width ?? k.row.width, depth, t });
+        below(k, depth + 1);
+      }
+    };
+    below(t, 1);
   });
   return rows;
 }
@@ -1005,23 +1069,39 @@ function valueAt(changes, time) {
 }
 
 /// A row's text in the names column: its path, or (hierarchy hidden) the signal's own name.
-const rowLabel = (r) => (r.field ? `.${r.name}` : (cfg.wavePath ? r.name : r.t.row.name) + (r.t.row.bound ? "" : " (no data)"));
+const rowName = (r) => (r.field && !r.sub ? `.${r.name}` : (cfg.wavePath ? r.t.row.path : r.t.row.name) + (r.sub ? r.sub.suffix : ""));
+/// The ranges shown after it, and "no data".
+function rowRanges(r) {
+  if (r.field && !r.sub) { const n = r.changes[0]?.bits.length ?? 0; return n > 1 ? `[${n - 1}:0]` : ""; }
+  const t = r.sub ?? r.t;
+  return dimsText(t) + (t.row.bound || t.row.elements.length ? "" : " (no data)");
+}
+/// The row to open or close, when `r` is one that opens.
+const rowOpens = (r) => { const t = r.sub ?? (r.field ? null : r.t); return t && opens(t) ? t : null; };
+const twistRoom = (r) => 4 + 12 * (r.depth ?? 0) + (rowOpens(r) ? 16 : 0);
 // The names' scroll bar, under their column: how far it goes is how wide the longest name is.
 const measure = document.createElement("canvas").getContext("2d");
 function updateNamesScroll() {
   const cs = getComputedStyle($("wave-names"));
   measure.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
   let wide = 0;
-  // Beside the text: the row's padding, a struct's arrow (see the rows' CSS).
-  for (const r of shownRows) if (!r.head) wide = Math.max(wide, measure.measureText(rowLabel(r)).width + (r.t.group ? (r.field ? 40 : 22) : r.field ? 26 : 8) + 8 + (!r.field && r.t.row.is_struct ? 14 : 0));
+  // Beside the text: the row's padding, the arrow at its left.
+  for (const r of shownRows) if (!r.head) wide = Math.max(wide, measure.measureText(rowName(r) + rowRanges(r)).width + twistRoom(r) + 8);
   const bar = $("names-scroll");
   bar.firstElementChild.style.width = `${Math.ceil(wide)}px`;
   bar.hidden = wide <= $("wave-head-names").offsetWidth;
-  if (bar.hidden) bar.scrollLeft = 0;
+  // Names end at the right: the end is what is seen first, and how far from it the bar is stays.
+  if (bar.hidden) namesBack = 0;
+  bar.scrollLeft = Math.max(0, bar.scrollWidth - bar.clientWidth - namesBack);
   scrollNames();
   $("wave-hscroll").hidden = bar.hidden && $("hscroll-track").hidden;
 }
-function scrollNames() { document.documentElement.style.setProperty("--names-x", `${$("names-scroll").hidden ? 0 : $("names-scroll").scrollLeft}px`); }
+let namesBack = 0; // how far the bar is from its right end
+function scrollNames() {
+  const bar = $("names-scroll");
+  namesBack = bar.hidden ? 0 : Math.max(0, bar.scrollWidth - bar.clientWidth - bar.scrollLeft);
+  document.documentElement.style.setProperty("--names-x", `${namesBack}px`);
+}
 $("names-scroll").addEventListener("scroll", scrollNames);
 $("wave-names").addEventListener("wheel", (e) => {
   const d = e.shiftKey ? e.deltaY || e.deltaX : e.deltaX;
@@ -1060,12 +1140,13 @@ function renderRowWindow(force = false) {
     if (r.head) { groupRow(r.head, i, nf, vf); continue; }
     const sel = st.selectedRows.has(r.ti) && !r.field;
     const n = document.createElement("div");
-    n.className = "row" + (r.field ? " field" : "") + (r.t.group ? " ingroup" : "") + (sel ? " selected" : "") + (!r.field && !r.t.row.bound ? " nodata" : "");
+    n.className = "row" + (r.field ? " field" : "") + (r.t.group ? " ingroup" : "") + (sel ? " selected" : "") + (r.field || r.t.row.bound || r.t.row.elements.length ? "" : " nodata");
     n.dataset.i = i;
     n.style.top = `${i * ROW_H}px`;
-    const twist = !r.field && r.t.row.is_struct ? `<span class="twist">${r.t.expanded ? "▾" : "▸"}</span>` : "";
-    n.innerHTML = `${twist}<span class="nm">${esc(rowLabel(r))}</span>`;
-    n.title = r.field ? r.name : `${r.t.row.path}${r.t.track.wave_path && r.t.track.wave_path !== r.t.row.path ? `\nwave: ${r.t.track.wave_path}` : ""}`;
+    const open = rowOpens(r);
+    const twist = open ? `<span class="twist" style="left:${4 + 12 * (r.depth ?? 0)}px">${open.expanded ? "▾" : "▸"}</span>` : "";
+    n.innerHTML = `${twist}<span class="nm">${esc(rowName(r))}<span class="dims">${esc(rowRanges(r))}</span></span>`;
+    n.title = r.sub ? r.t.row.path + r.sub.suffix : r.field ? r.name : `${r.t.row.path}${r.t.track.wave_path && r.t.track.wave_path !== r.t.row.path ? `\nwave: ${r.t.track.wave_path}` : ""}`;
     if (!r.field) {
       n.onmousedown = (e) => {
         // A selected row takes the other selected rows with it.
@@ -1073,7 +1154,7 @@ function renderRowWindow(force = false) {
         startDrag(e, { kind: "wave", signal: r.t.row.id, tracks: ts, label: ts.length > 1 ? `${ts.length} rows` : r.t.row.path });
       };
       n.onclick = (e) => {
-        if (e.target.classList.contains("twist")) return toggleStruct(r.ti);
+        if (e.target.classList.contains("twist")) return toggleRow(r.t);
         // Ctrl adds or takes away a row, Shift selects the rows from the last one clicked.
         if (e.shiftKey && rowAnchor != null && st.tracks.includes(rowAnchor)) {
           const [a, b] = [st.tracks.indexOf(rowAnchor), r.ti].sort((x, y) => x - y);
@@ -1085,13 +1166,17 @@ function renderRowWindow(force = false) {
         selectSignal(r.t.row.id, "wave", false);
         renderWaveRows();
       };
-      n.ondblclick = () => jumpToSignal(r.t.row.id);
+      // One that opens does; a single bit goes to its declaration.
+      n.ondblclick = (e) => { if (e.target.classList.contains("twist")) return; if (open) toggleRow(open); else jumpToSignal(r.t.row.id); };
+    } else if (open) {
+      n.onclick = (e) => { if (e.target.classList.contains("twist")) toggleRow(open); };
+      n.ondblclick = (e) => { if (!e.target.classList.contains("twist")) toggleRow(open); };
     }
     nf.appendChild(n);
     const v = document.createElement("div");
     v.className = "row" + (sel ? " selected" : "");
     v.style.top = n.style.top;
-    v.textContent = r.field ? (valueAt(r.changes, st.cursor)?.text ?? "") : (r.t.value ?? "");
+    v.textContent = r.sub ? (r.sub.value ?? "") : r.field ? (valueAt(r.changes, st.cursor)?.text ?? "") : (r.t.value ?? "");
     vf.appendChild(v);
   }
   names.replaceChildren(nf); vals.replaceChildren(vf);
@@ -1120,13 +1205,6 @@ function groupRow(g, i, nf, vf) {
   v.className = "row group" + (sel ? " selected" : "");
   v.style.top = n.style.top;
   vf.appendChild(v);
-}
-
-async function toggleStruct(ti) {
-  const t = st.tracks[ti];
-  t.expanded = !t.expanded;
-  if (t.expanded && !t.fields) await fetchTracks([t]);
-  renderWaveRows();
 }
 
 function canvasSetup(canvas, h) {
@@ -2159,10 +2237,11 @@ function contextMenu(e, signalId, track = null, extra = []) {
     ["Trace Load", "L", () => runTrace(signalId, "load")],
     ["Active Driver", "A", () => activeDriver(signalId)],
     ["Alias…", "", () => aliasDialog(signalId)],
-    fromWave ? ["Go to declaration", "dbl-click", () => jumpToSignal(signalId)] : ["Add to waveform", "dbl-click", () => addSignal(signalId)],
+    fromWave ? ["Go to declaration", opens(track) ? "" : "dbl-click", () => jumpToSignal(signalId)] : ["Add to waveform", "dbl-click", () => addSignal(signalId)],
   ];
   if (fromWave) {
     const t = track;
+    if (opens(t)) items.push([t.expanded ? "Collapse" : "Expand", "dbl-click", () => toggleRow(t)]);
     items.push(["Copy value", "", () => copyText(t?.value ?? "", "value")], ["Copy name", "", () => copyText(t?.row.path ?? "", "name")],
       ["Copy name = value", "Ctrl+C", () => copyRows()]);
   }
@@ -2330,7 +2409,7 @@ async function loadWave(path = null) {
   st.cursor = Math.min(st.cursor, info.end_time);
   // The Session is new: the aliases set by hand go to it again.
   for (const [id, names] of st.aliases) await call("alias_set", { signals: [id], names });
-  for (const t of st.tracks) { t.row = (await call("signal_row", { signal: t.row.id })) ?? t.row; t.loading = { id: null, progress: 0 }; }
+  for (const t of st.tracks) { t.row = (await call("signal_row", { signal: t.row.id })) ?? t.row; t.kids = null; t.loading = { id: null, progress: 0 }; }
   renderWaveRows();
   await refetchTracks();
   await refreshAnnotations();
@@ -2483,7 +2562,7 @@ async function restoreSignals(path = null) {
   if (!list) { status(`${path}: no signals in it`); return; }
   const ids = await call("signals_by_path", { paths: list.map((r) => r.path) });
   const known = await call("signal_rows", { signals: ids.filter((id) => id != null) });
-  const bound = new Map(known.filter(Boolean).map((r) => [r.id, r.bound]));
+  const bound = new Map(known.filter(Boolean).map((r) => [r.id, r.bound || r.elements.length > 0]));
   // With no Waveform File loaded, those in the design.
   const there = (id) => id != null && (st.info.wave ? bound.get(id) : bound.has(id));
   const missing = list.filter((_, i) => !there(ids[i])).map((r) => r.path);
@@ -2494,7 +2573,7 @@ async function restoreSignals(path = null) {
   st.tracks = []; st.selectedRows.clear();
   for (const [i, r] of list.entries()) {
     if (!there(ids[i])) continue;
-    for (const t of await addSignals([ids[i]], { fetch: false })) { t.expanded = r.expanded && t.row.is_struct; t.group = r.group; }
+    for (const t of await addSignals([ids[i]], { fetch: false })) { t.expanded = r.expanded && !!opens(t); t.group = r.group; }
   }
   signalsFile = absolute(path, cwd);
   await refetchTracks();
@@ -2541,7 +2620,7 @@ $("bind-dialog").addEventListener("close", async () => {
     .filter((r) => r.wave_scope && r.design_scope);
   const bound = await call("set_binding_rules", { rules });
   st.lastReq = { ...st.lastReq, rules };
-  for (const t of st.tracks) t.row = (await call("signal_row", { signal: t.row.id })) ?? t.row;
+  for (const t of st.tracks) { t.kids = null; t.row = (await call("signal_row", { signal: t.row.id })) ?? t.row; }
   await refetchTracks();
   await refreshAnnotations();
   if (st.scope != null) await selectScope(st.scope);
@@ -2577,7 +2656,7 @@ async function reload(reason, force = false) {
     // The Session is new: the aliases set by hand go to it again.
     for (const [id, names] of st.aliases) await call("alias_set", { signals: [id], names });
     const rows = await call("signal_rows", { signals: st.tracks.map((t) => t.row.id) });
-    st.tracks.forEach((t, i) => (t.row = rows[i] ?? t.row));
+    st.tracks.forEach((t, i) => { t.row = rows[i] ?? t.row; t.kids = null; });
     if (r.reindexed) await showAgain(paths);
     await refetchTracks();
     await refreshAnnotations();
@@ -2604,7 +2683,7 @@ async function pathsShown() {
 async function toNewIds(was) {
   const ids = await call("signals_by_path", { paths: st.tracks.map((t) => t.row.path) });
   const lost = st.tracks.filter((_, i) => ids[i] == null).map((t) => t.row.path);
-  st.tracks.forEach((t, i) => { t.row = { ...t.row, id: ids[i] }; t.fields = null; });
+  st.tracks.forEach((t, i) => { t.row = { ...t.row, id: ids[i] }; t.fields = t.kids = null; });
   st.tracks = st.tracks.filter((t) => t.row.id != null);
   selectTracks(was.rows);
   // The steps to undo hold rows with the old ids.

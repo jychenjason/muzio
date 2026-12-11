@@ -94,8 +94,12 @@ impl Binding {
     }
 }
 
-/// Whether a Signal is an unpacked array (its elements are `x[i]`; a struct's are `x.f`).
+/// Whether a Signal is an unpacked array (its elements are `x[i]`; a struct's are `x.f`). A packed
+/// array of several dimensions has elements too, but may be dumped as one vector.
 fn is_unpacked_array(db: &DesignDb, sig: &crate::design::Signal) -> bool {
+    if sig.dims.starts_with('|') {
+        return false;
+    }
     sig.elements.first().and_then(|e| db.signal(*e)).is_some_and(|e| e.path[sig.path.len()..].starts_with('['))
 }
 

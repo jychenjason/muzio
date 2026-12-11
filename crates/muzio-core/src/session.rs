@@ -54,6 +54,7 @@ pub struct SignalRow {
     pub direction: Option<String>,
     pub ty: String,
     pub width: u32,
+    pub dims: String,
     pub bound: bool,
     pub elements: Vec<SignalId>,
     /// A large array whose elements are made when asked for: their index range.
@@ -110,6 +111,50 @@ fn track_from(db: &DesignDb, g: &crate::design::Signal, wave_path: Option<String
     Track { signal: g.id, path: g.path.clone(), wave_path, width: g.width, changes }
 }
 
+/// Some bits of a Signal: `width` of them from bit `lsb` (0 is the rightmost).
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+pub struct Slice {
+    pub lsb: u32,
+    pub width: u32,
+}
+
+impl Slice {
+    fn of(self, bits: &str) -> Option<&str> {
+        let hi = bits.len().checked_sub((self.lsb + self.width) as usize)?;
+        bits.get(hi..hi + self.width as usize)
+    }
+
+    /// The changes of these bits among a Signal's.
+    fn changes(self, all: &[Change]) -> Vec<Change> {
+        let mut out: Vec<Change> = Vec::new();
+        for c in all {
+            let Some(bits) = self.of(&c.bits) else { continue };
+            if c.dense || out.last().map_or(true, |l| l.dense || l.bits != bits) {
+                out.push(Change { time: c.time, bits: bits.to_string(), dense: c.dense });
+            }
+        }
+        out
+    }
+}
+
+/// A row to read: a Signal (with its struct fields), or some of its bits.
+#[derive(Debug, Clone, Copy)]
+pub struct RowRequest {
+    pub signal: SignalId,
+    pub fields: bool,
+    pub slice: Option<Slice>,
+}
+
+/// [`track_from`] of the bits `slice` (their values are plain numbers: no type, no alias).
+fn sliced_track(g: &crate::design::Signal, wave_path: Option<String>, changes: &[Change], radix: Radix, slice: Slice) -> Track {
+    let changes = slice
+        .changes(changes)
+        .into_iter()
+        .map(|c| TrackChange { time: c.time, text: value::format_radix(&c.bits, radix), bits: c.bits, dense: c.dense })
+        .collect();
+    Track { signal: g.id, path: g.path.clone(), wave_path, width: slice.width, changes }
+}
+
 fn fields_from(db: &DesignDb, tid: crate::design::TypeId, changes: &[Change], radix: Radix) -> Vec<(String, Vec<TrackChange>)> {
     let mut fields: Vec<(String, Vec<TrackChange>)> = Vec::new();
     for c in changes {
@@ -156,6 +201,7 @@ struct TrackItem {
     signal: SignalId,
     wave_path: String,
     fields: bool,
+    slice: Option<Slice>,
     alias: Option<Arc<Alias>>,
 }
 
@@ -206,6 +252,11 @@ impl TrackJob {
         let mut out = Vec::new();
         for (item, changes) in self.items.iter().zip(windows) {
             let g = self.db.signal(item.signal).ok_or(Cancelled)?;
+            if let Some(slice) = item.slice {
+                let track = sliced_track(g, Some(item.wave_path.clone()), &changes, self.radix, slice);
+                out.push((item.slot, TrackData { track, fields: None }));
+                continue;
+            }
             let track = track_from(&self.db, g, Some(item.wave_path.clone()), &changes, self.radix, item.alias.as_deref());
             let fields = match (item.fields, g.type_id) {
                 (true, Some(tid)) => Some(fields_from(&self.db, tid, &changes, self.radix)),
@@ -305,6 +356,7 @@ impl Session {
             direction: g.direction.clone(),
             ty: g.ty.clone(),
             width: g.width,
+            dims: g.dims.clone(),
             bound: self.binding.wave_path(id).is_some(),
             elements: g.elements.clone(),
             lazy_range: g.lazy_range,
@@ -426,18 +478,34 @@ impl Session {
     /// [`Self::fetch_track`] for many rows `(signal, fields)`: the ones answered at once are
     /// `Some`; the others are read by one job, in a single pass over the file.
     pub fn fetch_tracks(&mut self, rows: &[(SignalId, bool)], radix: Radix, view: View) -> Result<(Vec<Option<TrackData>>, Option<TrackJob>)> {
+        let rows: Vec<_> = rows.iter().map(|&(signal, fields)| RowRequest { signal, fields, slice: None }).collect();
+        self.fetch_rows(&rows, radix, view)
+    }
+
+    /// [`Self::fetch_tracks`], of which some rows may be bits of a Signal.
+    pub fn fetch_rows(&mut self, rows: &[RowRequest], radix: Radix, view: View) -> Result<(Vec<Option<TrackData>>, Option<TrackJob>)> {
         let mut done = Vec::with_capacity(rows.len());
         let mut items = Vec::new();
-        for (slot, &(signal, fields)) in rows.iter().enumerate() {
+        for (slot, &RowRequest { signal, fields, slice }) in rows.iter().enumerate() {
             let alias = self.alias(signal);
             let g = self.db.signal(signal).ok_or_else(|| Error::Other(format!("no signal {signal}")))?;
             if let (Some(wp), Some(wave)) = (self.binding.wave_path(signal), self.wave.as_ref()) {
                 if let Some(sig) = wave.unloaded(wp).and_then(|sr| wave.search_sig(sr)) {
                     let fields = fields && g.type_id.is_some();
-                    items.push(TrackItem { slot, sig, signal, wave_path: wp.to_string(), fields, alias });
+                    items.push(TrackItem { slot, sig, signal, wave_path: wp.to_string(), fields, slice, alias });
                     done.push(None);
                     continue;
                 }
+            }
+            if let Some(slice) = slice {
+                let wave_path = self.binding.wave_path(signal).map(str::to_string);
+                let changes = match (&wave_path, self.wave.as_mut()) {
+                    (Some(wp), Some(wave)) => wave.window(wp, view.t0, view.t1, view.min_dt()).unwrap_or_default(),
+                    _ => vec![],
+                };
+                let track = sliced_track(g, wave_path, &changes, radix, slice);
+                done.push(Some(TrackData { track, fields: None }));
+                continue;
             }
             let track = self.track(signal, radix, view)?;
             let fields = if fields { Some(self.struct_tracks(signal, radix, view)?) } else { None };
@@ -455,15 +523,23 @@ impl Session {
 
     /// Values of `signals` at `time` (`None` for Unbound ones).
     pub fn values_at(&mut self, signals: &[SignalId], time: u64, radix: Radix) -> Vec<Option<String>> {
+        self.values_of(&signals.iter().map(|s| (*s, None)).collect::<Vec<_>>(), time, radix)
+    }
+
+    /// [`Self::values_at`], of which some may be bits of a Signal.
+    pub fn values_of(&mut self, signals: &[(SignalId, Option<Slice>)], time: u64, radix: Radix) -> Vec<Option<String>> {
         let Some(wave) = self.wave.as_mut() else { return vec![None; signals.len()] };
-        let paths: Vec<&str> = signals.iter().filter_map(|id| self.binding.wave_path(*id)).collect();
+        let paths: Vec<&str> = signals.iter().filter_map(|(id, _)| self.binding.wave_path(*id)).collect();
         let mut values = wave.values_at(&paths, time).into_iter();
         signals
             .iter()
-            .map(|id| {
+            .map(|(id, slice)| {
                 let g = self.db.signal(*id)?;
                 self.binding.wave_path(*id)?;
                 let bits = values.next()??;
+                if let Some(s) = slice {
+                    return s.of(&bits).map(|b| value::format_radix(b, radix));
+                }
                 Some(value::format_as(&bits, radix, &self.db, g.type_id, self.aliases.get(id).map(|a| &**a)))
             })
             .collect()

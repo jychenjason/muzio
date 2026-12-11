@@ -126,6 +126,35 @@ std::string typeName(const Type& t) {
     return s;
 }
 
+// The ranges a type is declared with, evaluated, through typedefs: the unpacked ones, `|`, the
+// packed ones. `logic [W-1:0] m [2]` with W = 8 is "[0:1]|[7:0]"; an int is "|[31:0]", a packed
+// struct its bits.
+std::string dimsOf(const Type& type) {
+    auto text = [](ConstantRange r) { return "[" + std::to_string(r.left) + ":" + std::to_string(r.right) + "]"; };
+    std::string s;
+    const Type* t = &type.getCanonicalType();
+    while (t->kind == SymbolKind::FixedSizeUnpackedArrayType) {
+        auto& a = t->as<FixedSizeUnpackedArrayType>();
+        s += text(a.range);
+        t = &a.elementType.getCanonicalType();
+    }
+    s += "|";
+    for (;;) {
+        if (t->kind == SymbolKind::PackedArrayType) {
+            auto& a = t->as<PackedArrayType>();
+            s += text(a.range);
+            t = &a.elementType.getCanonicalType();
+        }
+        else if (t->kind == SymbolKind::EnumType)
+            t = &t->as<EnumType>().baseType.getCanonicalType();
+        else
+            break;
+    }
+    if (t->isIntegral() && t->getBitWidth() > 1)
+        s += text({(int32_t)t->getBitWidth() - 1, 0});
+    return s;
+}
+
 // Last segment of a hierarchical path (`a.b.g_stage[0]` -> `g_stage[0]`), skipping dots in brackets.
 std::string lastSegment(const std::string& path) {
     int depth = 0;
@@ -445,10 +474,10 @@ private:
         auto key = path;
         int64_t id = db.insert(
             "INSERT OR IGNORE INTO signals(scope_id,parent_signal_id,name,path,kind,direction,type,"
-            "width,type_id,file,line,col) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "width,type_id,file,line,col,dims) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             {scopeId, parent, std::move(name), std::move(path), std::string(kind),
              dir ? Db::Val(std::string(dir)) : std::nullopt, typeName(type),
-             (int64_t)type.getBitWidth(), typeId(type), l.file, l.line, l.col});
+             (int64_t)type.getBitWidth(), typeId(type), l.file, l.line, l.col, dimsOf(type)});
         signalIds.emplace(std::move(key), id);
         return id;
     }

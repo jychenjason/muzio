@@ -41,7 +41,8 @@ CREATE TABLE signals (
   type TEXT NOT NULL,
   width INTEGER NOT NULL,
   type_id INTEGER REFERENCES types(id),
-  file INTEGER REFERENCES files(id), line INTEGER, col INTEGER
+  file INTEGER REFERENCES files(id), line INTEGER, col INTEGER,
+  dims TEXT NOT NULL           -- ranges as declared, evaluated: unpacked | packed, e.g. [0:2]|[7:0]
 );
 -- The value of a parameter that is a known integer (decimal).
 CREATE TABLE param_values (signal_id INTEGER PRIMARY KEY REFERENCES signals(id), value TEXT NOT NULL);

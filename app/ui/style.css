@@ -41,7 +41,8 @@ button:disabled:hover { border-color: var(--line); }
 #about-table td:first-child { color: var(--dim); }
 #about-table td:last-child { user-select: text; }
 #stale { background: #5a4310; padding: 4px 8px; }
-main { display: grid; grid-template-columns: var(--left-w) minmax(0, 1fr); min-height: 0; }
+/* Clipped, so that bringing a line into view cannot scroll the panes themselves out of the window. */
+main { display: grid; grid-template-columns: var(--left-w) minmax(0, 1fr); min-height: 0; overflow-x: clip; }
 #left { display: grid; grid-template-rows: auto var(--tree-h) auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; border-right: 1px solid var(--line); position: relative; }
 .pane-title { padding: 3px 8px; background: var(--panel); color: var(--dim); border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
 .pane-title button { margin-left: auto; padding: 0 6px; }
@@ -67,7 +68,7 @@ main { display: grid; grid-template-columns: var(--left-w) minmax(0, 1fr); min-h
 .sigrow .dir { color: var(--dim); display: inline-block; width: 44px; }
 .sigrow .ty { color: var(--dim); margin-left: 6px; }
 .sigrow.unbound .nm { color: var(--dim); font-style: italic; }
-#source-pane { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; min-height: 0; }
+#source-pane { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; }
 #source { padding: 4px 0; }
 .ln { display: flex; white-space: pre; }
 .ln .no { color: var(--dim); width: 48px; text-align: right; padding-right: 10px; flex: none; user-select: none; }
@@ -84,7 +85,7 @@ main { display: grid; grid-template-columns: var(--left-w) minmax(0, 1fr); min-h
 .sig:hover { text-decoration: underline; }
 .sig.selected { background: var(--sel); outline: 1px solid var(--accent); }
 .ann { color: var(--ann); font-size: 11px; margin-left: 2px; background: #3a2f1f; border-radius: 3px; padding: 0 3px; }
-#wave-pane { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto; min-height: 0; border-top: 2px solid var(--line); position: relative; }
+#wave-pane { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; border-top: 2px solid var(--line); position: relative; }
 /* Source only: the bottom pane hidden for now. */
 body.source-only { grid-template-rows: auto auto minmax(0, 1fr) 0 auto; }
 body.source-only #wave-pane { display: none; }
@@ -101,7 +102,12 @@ body.source-only #wave-pane { display: none; }
 #names-cell { min-width: 0; height: 12px; }
 #names-scroll { overflow-x: auto; overflow-y: hidden; height: 12px; }
 #names-scroll > div { height: 1px; }
-#wave-names .row .nm { margin-left: calc(-1 * var(--names-x, 0px)); }
+/* Names end at the right of their column; a longer one shows its end, its start scrolled to. */
+#wave-names .row:not(.group) { display: flex; justify-content: flex-end; }
+#wave-names .row .nm { flex: none; margin-right: calc(-1 * var(--names-x, 0px)); }
+#wave-names .row .dims { color: var(--dim); }
+#wave-names .row:not(.group) .twist { position: absolute; z-index: 1; top: 0; width: 14px; background: var(--bg); cursor: default; }
+#wave-names .row.selected:not(.group) .twist { background: var(--sel); }
 #wave-head-names { white-space: nowrap; }
 #wave-head-names label { margin-left: 8px; }
 #hscroll-track { position: relative; height: 12px; cursor: default; }
