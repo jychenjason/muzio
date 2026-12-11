@@ -35,21 +35,41 @@ async function call(cmd, args) {
   catch (e) { $("status-msg").textContent = `${cmd}: ${e}`; logMsg(`${cmd}: ${e}`, { level: "error" }); throw e; }
 }
 
-// ---------- Messages: the log shown in the bottom pane's second tab ----------
+// ---------- Messages: the log shown in the bottom pane's first tab ----------
 // An entry has a level (info: status messages; result: answers to a request, e.g. what a search
 // found; warn; error) and may list items to click (each goes somewhere).
 const MSG_MAX = 1000;
 let unread = 0;
+function showUnread(n) {
+  unread = n;
+  $("msg-unread").textContent = n || "";
+  $("pane-show").textContent = `▴ Messages / Waveform${n ? ` (${n})` : ""}`;
+}
 /// Shows the bottom pane's tab `name`: "wave" or "messages".
 function showTab(name) {
   const msgs = name === "messages";
   $("wave-pane").classList.toggle("messages", msgs);
   for (const b of document.querySelectorAll("#bottom-tabs .tab")) b.classList.toggle("active", b.dataset.tab === name);
-  if (msgs) { unread = 0; $("msg-unread").textContent = ""; }
-  else viewChanged(); // the canvas had no size while hidden
+  if (msgs && !sourceOnly()) showUnread(0);
+  if (!msgs) viewChanged(); // the canvas had no size while hidden
 }
-const messagesShown = () => $("wave-pane").classList.contains("messages");
+const messagesShown = () => !sourceOnly() && $("wave-pane").classList.contains("messages");
 for (const b of document.querySelectorAll("#bottom-tabs .tab")) b.onclick = () => showTab(b.dataset.tab);
+
+// Source only: the bottom pane (Messages and Waveform) hidden for now, the source in its room.
+// What would bring a tab up meanwhile only picks it: the status line's button counts what came.
+const sourceOnly = () => document.body.classList.contains("source-only");
+function setSourceOnly(on) {
+  document.body.classList.toggle("source-only", on);
+  $("pane-show").hidden = !on;
+  if (on) return;
+  showTab($("wave-pane").classList.contains("messages") ? "messages" : "wave");
+  renderWaveRows(); // the list had no height while hidden
+}
+$("pane-show").onclick = $("pane-hide").onclick = () => setSourceOnly(!sourceOnly());
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "j" && !document.querySelector("dialog[open]")) { e.preventDefault(); setSourceOnly(!sourceOnly()); }
+});
 
 /// Adds an entry: `items` are [{kind, label, detail, act, dbl}] to click; `show` brings the tab up.
 function logMsg(text, { level = "info", items = null, show = false } = {}) {
@@ -93,10 +113,10 @@ function logMsg(text, { level = "info", items = null, show = false } = {}) {
   while (list.children.length > MSG_MAX) list.firstElementChild.remove();
   if (atEnd || show) el.scrollIntoView({ block: "nearest" });
   if (show) showTab("messages");
-  else if (level !== "info" && !messagesShown()) $("msg-unread").textContent = ++unread;
+  if (level !== "info" && !messagesShown()) showUnread(unread + 1);
   return el;
 }
-$("msg-clear").onclick = () => { $("msg-list").innerHTML = ""; unread = 0; $("msg-unread").textContent = ""; };
+$("msg-clear").onclick = () => { $("msg-list").innerHTML = ""; showUnread(0); };
 
 // ---------- open ----------
 async function openDesign(req) {
@@ -104,12 +124,17 @@ async function openDesign(req) {
   st.info = await call("open_design", { req });
   afterOpen(req);
 }
-/// The toolbar's label of what is open.
+/// Whether the design is stale, and its errors.
+function showDesignState() {
+  const i = st.info;
+  $("stale").hidden = i.stale_files.length === 0;
+  $("stale-msg").textContent = `Design Database is stale: ${i.stale_files.length} source file(s) changed.`;
+  $("diag-link").textContent = i.errors + i.warnings ? `${i.errors} error(s), ${i.warnings} warning(s)` : "";
+}
 /// What is open, to Messages: the design (filelist, Top), the Waveform File, the directory.
 function showRequest(req) {
   const what = [req.filelist && `-f ${req.filelist}`, req.top && `-top ${req.top}`, req.wave ? absolute(req.wave, req.cwd) : "(no waveform: File ▸ Load wave…)"].filter(Boolean).join("  ");
   logMsg(`${what}  (in ${req.cwd})`);
-  $("btn-reload").disabled = !req.wave;
 }
 function afterOpen(req) {
   const i = st.info;
@@ -117,9 +142,8 @@ function afterOpen(req) {
   // A new Waveform File: the next poll takes its state as the one loaded.
   loadedStamp = seenStamp = null;
   if (req.cwd !== cfg.dir) loadSettings(req.cwd);
-  $("stale").hidden = i.stale_files.length === 0;
-  $("stale-msg").textContent = `Design Database is stale: ${i.stale_files.length} source file(s) changed.`;
-  $("diag-link").textContent = i.errors + i.warnings ? `${i.errors} error(s), ${i.warnings} warning(s)` : "";
+  showDesignState();
+  navClear();
   st.view = { t0: 0, t1: Math.max(1, i.end_time) };
   st.cursor = Math.min(st.cursor, i.end_time);
   invoke("module_names").then((m) => { st.modules = new Set(m); if (st.source) renderSource(true); }).catch(() => {});
@@ -136,13 +160,14 @@ function fmtTime(t) {
 // ---------- hierarchy ----------
 const treeNodes = new Map(); // scope id -> {el, childrenEl, loaded, node}
 
-async function renderTree() {
+/// `select`: also selects the first Top.
+async function renderTree(select = true) {
   const tree = $("tree");
   tree.innerHTML = "";
   treeNodes.clear();
   const kids = await call("children", { scope: st.info.root });
   for (const s of kids.scopes) tree.appendChild(treeNode(s, 0));
-  if (kids.scopes.length) {
+  if (select && kids.scopes.length) {
     await toggle(kids.scopes[0].id, true);
     await selectScope(kids.scopes[0].id);
   }
@@ -197,14 +222,16 @@ async function revealScope(path) {
   }
 }
 
-/// `atInstantiation`: an Instance's source where it is instantiated, not its Module's.
-async function selectScope(id, { atInstantiation = false } = {}) {
+/// Selects a scope in the hierarchy and lists its Signals.
+async function markScope(id) {
   for (const t of treeNodes.values()) t.el.classList.toggle("selected", t.node.id === id);
   st.scope = id;
-  const node = treeNodes.get(id)?.node;
-  // An interface port shows the interface Instance it connects to.
   const kids = await call("children", { scope: id });
-  renderSignals(kids.signals, node);
+  renderSignals(kids.signals, treeNodes.get(id)?.node);
+}
+/// `atInstantiation`: an Instance's source where it is instantiated, not its Module's.
+async function selectScope(id, { atInstantiation = false } = {}) {
+  await markScope(id);
   if (st.sync.scope) await showSource(id, undefined, atInstantiation);
 }
 
@@ -254,7 +281,66 @@ function renderSignals(signals, node) {
 // ---------- source view ----------
 const KEYWORDS = new Set("module endmodule interface endinterface package endpackage import input output inout logic wire reg bit int integer always always_ff always_comb always_latch assign begin end if else case endcase for genvar generate endgenerate parameter localparam typedef enum struct packed modport initial posedge negedge or and not function endfunction task endtask return default unique priority".split(" "));
 
+// Back and forward through the places the source showed. A place is kept by path (ids change when
+// the design is indexed again): the scope, how it is shown, the file, the line, the scrolling.
+const nav = { list: [], at: -1, off: 0 };
+const NAV_MAX = 200;
+const hlLineNo = () => Number($("source").querySelector(".ln.hl")?.dataset.line ?? 0) || null;
+const placeNow = () => ({ path: st.source.instance == null ? null : st.source.scope_path, atInstantiation: !!st.source.at_instantiation,
+  file: st.source.file, included: !!st.source.included, line: hlLineNo(), top: $("source").scrollTop });
+/// Before the source changes: where the place being left is scrolled to.
+function navLeave() { if (!nav.off && nav.at >= 0) nav.list[nav.at].top = $("source").scrollTop; }
+/// After it changed: the place shown now, unless it is the one already there.
+function navPush() {
+  if (nav.off || !st.source?.file) return;
+  const p = placeNow(), cur = nav.list[nav.at];
+  if (cur && ["path", "atInstantiation", "file", "line"].every((k) => cur[k] === p[k])) return;
+  nav.list.length = nav.at + 1;
+  nav.list.push(p);
+  if (nav.list.length > NAV_MAX) nav.list.shift();
+  nav.at = nav.list.length - 1;
+  navButtons();
+}
+function navButtons() { $("nav-back").disabled = nav.at <= 0; $("nav-fwd").disabled = nav.at >= nav.list.length - 1; }
+function navClear() { nav.list = []; nav.at = -1; navButtons(); }
+/// Shows a place; false if it is no longer in the design.
+async function showPlace(p) {
+  if (p.path == null) await showFile(p.file, p.line);
+  else {
+    const id = await revealScope(p.path);
+    if (id == null) return false;
+    await markScope(id);
+    await showSource(id, p.line, p.atInstantiation);
+    if (p.included) await showInclude(p.file, p.line);
+  }
+  $("source").scrollTop = p.top;
+  return true;
+}
+let navBusy = false;
+async function navGo(d) {
+  const to = nav.at + d;
+  if (navBusy || to < 0 || to >= nav.list.length) return;
+  navLeave();
+  navBusy = true;
+  nav.off++;
+  try {
+    nav.at = to;
+    const p = nav.list[to];
+    status(await showPlace(p) ? `${p.path ?? basename(p.file)}${p.line ? `, line ${p.line}` : ""}` : `${p.path} is not in the design now`, false);
+  } finally { nav.off--; navBusy = false; navButtons(); }
+}
+$("nav-back").onclick = () => navGo(-1);
+$("nav-fwd").onclick = () => navGo(1);
+document.addEventListener("keydown", (e) => {
+  if (!e.altKey || e.ctrlKey || e.shiftKey || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  e.preventDefault();
+  navGo(e.key === "ArrowLeft" ? -1 : 1);
+});
+// A mouse's back and forward buttons.
+document.addEventListener("mousedown", (e) => { if (e.button === 3 || e.button === 4) { e.preventDefault(); navGo(e.button === 3 ? -1 : 1); } });
+
 async function showSource(scopeId, line, atInstantiation = false) {
+  navLeave();
   const src = await call("scope_source", { scope: scopeId, atInstantiation });
   const changed = !st.source || st.source.file !== src.file || st.source.instance !== src.instance;
   st.source = src;
@@ -269,8 +355,10 @@ async function showSource(scopeId, line, atInstantiation = false) {
     await collectNames(src.instance);
   }
   await refreshAnnotations(false);
+  await readMarks();
   renderSource();
   scrollToLine(line ?? src.line);
+  navPush();
 }
 
 async function collectNames(scopeId) {
@@ -331,6 +419,41 @@ function toggleMacro(line) {
   renderSource(true);
 }
 
+// What the preprocessor did to the file shown: the files its `includes name, and the text that
+// `ifdef and the like left out.
+async function readMarks() {
+  st.marks = st.source?.file ? await invoke("source_marks", { file: st.source.file }).catch(() => null) : null;
+}
+/// A source line as HTML: inactive text dimmed and without links, an `include's file name a link.
+/// `cuts`: its parts of either kind, [{from, to, target?}] in columns from 0, in order.
+function lineHtml(line, inBlock, cuts) {
+  if (!cuts) return highlight(line, inBlock);
+  let html = "", at = 0;
+  const plain = (to) => { const r = highlight(line.slice(at, to), inBlock); html += r.html; inBlock = r.inBlock; at = to; };
+  for (const c of cuts) {
+    if (c.from < at) continue; // within the one before it
+    plain(c.from);
+    const text = esc(line.slice(c.from, c.to));
+    html += c.target ? `<span class="inc" data-include="${esc(c.target)}" title="Go to ${esc(c.target)}">${text}</span>` : `<span class="off">${text}</span>`;
+    at = Math.min(c.to, line.length);
+  }
+  plain(line.length);
+  return { html, inBlock };
+}
+/// The parts of each line that `st.marks` names, by line number.
+function lineCuts(lines) {
+  const cuts = new Map();
+  const add = (n, c) => { if (!cuts.has(n)) cuts.set(n, []); cuts.get(n).push(c); };
+  for (const [l0, c0, l1, c1] of st.marks?.inactive ?? [])
+    for (let n = l0; n <= Math.min(l1, lines.length); n++) {
+      const from = n === l0 ? c0 - 1 : 0, to = n === l1 ? c1 - 1 : lines[n - 1].length;
+      if (from < to) add(n, { from, to });
+    }
+  for (const i of st.marks?.includes ?? []) add(i.line, { from: i.col - 1, to: i.col - 1 + i.len, target: i.target });
+  for (const list of cuts.values()) list.sort((a, b) => a.from - b.from);
+  return cuts;
+}
+
 function renderSource(keepScroll) {
   const box = $("source");
   const top = box.scrollTop;
@@ -339,11 +462,12 @@ function renderSource(keepScroll) {
   if (text == null) { box.textContent = st.source?.file ? "(cannot read file)" : "(no source)"; return; }
   const frag = document.createDocumentFragment();
   let inBlock = false;
-  text.split("\n").forEach((line, i) => {
+  const lines = text.split("\n"), cuts = lineCuts(lines);
+  lines.forEach((line, i) => {
     const el = document.createElement("div");
     el.className = "ln";
     el.dataset.line = i + 1;
-    const r = highlight(line, inBlock);
+    const r = lineHtml(line, inBlock, cuts.get(i + 1));
     inBlock = r.inBlock;
     // A macro that makes Instances: ＋ shows what it expands to, under the line.
     const uses = st.macroUses?.get(i + 1);
@@ -423,6 +547,7 @@ $("source").addEventListener("mousedown", (e) => {
 $("source").addEventListener("click", (e) => {
   const d = e.target.dataset ?? {};
   if (d.mline) return toggleMacro(Number(d.mline));
+  if (d.include) return showInclude(d.include);
   if (d.signal) selectSignal(Number(d.signal), "rtl");
 });
 
@@ -430,10 +555,7 @@ $("source").addEventListener("click", (e) => {
 /// Shows a scope's source at `line`, with the scope selected in the hierarchy and its Signals.
 async function showScopeAt(scopeId, path, line) {
   const id = (path ? await revealScope(path) : null) ?? scopeId;
-  for (const n of treeNodes.values()) n.el.classList.toggle("selected", n.node.id === id);
-  st.scope = id;
-  const kids = await call("children", { scope: id });
-  renderSignals(kids.signals, treeNodes.get(id)?.node);
+  await markScope(id);
   await showSource(scopeId, line);
 }
 /// The source line where Instance `h` (from instances_of) is instantiated.
@@ -644,7 +766,9 @@ function goToLine(n) {
   const last = $("source").querySelectorAll(".ln").length;
   if (!last) return;
   n = Math.max(1, Math.min(last, n));
+  navLeave();
   scrollToLine(n);
+  navPush();
   status(`Line ${n}`, false);
 }
 document.addEventListener("keydown", (e) => {
@@ -681,7 +805,10 @@ function selectSignal(id, from, rows = true) {
     $("signals").querySelectorAll(".sigrow").forEach((e) => e.classList.toggle("selected", Number(e.dataset.signal) === id));
   }
   if (rows && (from === "wave" || st.sync.selection)) {
-    st.selectedRows = new Set(st.tracks.map((t, i) => (t.row.id === id ? i : -1)).filter((i) => i >= 0));
+    // Of several rows of the signal, one: each is its own (Delete takes only the one selected).
+    const mine = [...st.tracks.keys()].filter((i) => st.tracks[i].row.id === id);
+    const sel = mine.filter((i) => st.selectedRows.has(i));
+    st.selectedRows = new Set(sel.length ? sel : mine.slice(0, 1));
     renderWaveRows();
   }
 }
@@ -691,12 +818,7 @@ async function jumpToSignal(signalId) {
   const t = await call("signal_target", { signal: signalId });
   if (!t) return;
   const scope = await revealScope(t.scope_path);
-  if (scope != null) {
-    for (const n of treeNodes.values()) n.el.classList.toggle("selected", n.node.id === scope);
-    st.scope = scope;
-    const kids = await call("children", { scope });
-    renderSignals(kids.signals, treeNodes.get(scope)?.node);
-  }
+  if (scope != null) await markScope(scope);
   await showSource(t.scope, t.loc?.line);
   selectSignal(signalId, "rtl");
   status(`${t.path}  →  ${t.loc ? `${t.loc.file}:${t.loc.line}` : "no source location"}`);
@@ -786,7 +908,7 @@ async function addSignals(ids, { fetch = true } = {}) {
   };
   for (const row of await rowsOf(ids)) await push(row);
   // Rows added while Messages is up: show them.
-  if (added.length && messagesShown()) showTab("wave");
+  if (added.length && $("wave-pane").classList.contains("messages")) showTab("wave");
   renderWaveRows();
   if (!fetch || !added.length) return added;
   await fetchTracks(added);
@@ -882,6 +1004,33 @@ function valueAt(changes, time) {
   return ans < 0 ? null : changes[ans];
 }
 
+/// A row's text in the names column: its path, or (hierarchy hidden) the signal's own name.
+const rowLabel = (r) => (r.field ? `.${r.name}` : (cfg.wavePath ? r.name : r.t.row.name) + (r.t.row.bound ? "" : " (no data)"));
+// The names' scroll bar, under their column: how far it goes is how wide the longest name is.
+const measure = document.createElement("canvas").getContext("2d");
+function updateNamesScroll() {
+  const cs = getComputedStyle($("wave-names"));
+  measure.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+  let wide = 0;
+  // Beside the text: the row's padding, a struct's arrow (see the rows' CSS).
+  for (const r of shownRows) if (!r.head) wide = Math.max(wide, measure.measureText(rowLabel(r)).width + (r.t.group ? (r.field ? 40 : 22) : r.field ? 26 : 8) + 8 + (!r.field && r.t.row.is_struct ? 14 : 0));
+  const bar = $("names-scroll");
+  bar.firstElementChild.style.width = `${Math.ceil(wide)}px`;
+  bar.hidden = wide <= $("wave-head-names").offsetWidth;
+  if (bar.hidden) bar.scrollLeft = 0;
+  scrollNames();
+  $("wave-hscroll").hidden = bar.hidden && $("hscroll-track").hidden;
+}
+function scrollNames() { document.documentElement.style.setProperty("--names-x", `${$("names-scroll").hidden ? 0 : $("names-scroll").scrollLeft}px`); }
+$("names-scroll").addEventListener("scroll", scrollNames);
+$("wave-names").addEventListener("wheel", (e) => {
+  const d = e.shiftKey ? e.deltaY || e.deltaX : e.deltaX;
+  if (!d) return;
+  e.preventDefault();
+  $("names-scroll").scrollLeft += d;
+}, { passive: false });
+$("wave-hscroll").hidden = false; // each bar in it hides on its own
+
 /// The names and values columns. Only the rows scrolled into view (and a margin) are made: a
 /// list of thousands of rows would take long to build on every Cursor move.
 let shownRows = [], shownRange = [0, 0];
@@ -893,6 +1042,7 @@ function renderWaveRows() {
   $("wave-empty").hidden = shownRows.length > 0;
   renderRowWindow(true);
   drawWaves();
+  updateNamesScroll();
 }
 const ROW_MARGIN = 30;
 function renderRowWindow(force = false) {
@@ -914,7 +1064,7 @@ function renderRowWindow(force = false) {
     n.dataset.i = i;
     n.style.top = `${i * ROW_H}px`;
     const twist = !r.field && r.t.row.is_struct ? `<span class="twist">${r.t.expanded ? "▾" : "▸"}</span>` : "";
-    n.innerHTML = twist + esc(r.field ? `.${r.name}` : r.name) + (!r.field && !r.t.row.bound ? " (no data)" : "");
+    n.innerHTML = `${twist}<span class="nm">${esc(rowLabel(r))}</span>`;
     n.title = r.field ? r.name : `${r.t.row.path}${r.t.track.wave_path && r.t.track.wave_path !== r.t.row.path ? `\nwave: ${r.t.track.wave_path}` : ""}`;
     if (!r.field) {
       n.onmousedown = (e) => {
@@ -932,7 +1082,7 @@ function renderRowWindow(force = false) {
           st.selectedRows.has(r.ti) ? st.selectedRows.delete(r.ti) : st.selectedRows.add(r.ti);
           rowAnchor = r.t;
         } else { st.selectedRows = new Set([r.ti]); rowAnchor = r.t; }
-        selectSignal(r.t.row.id, "wave", !(e.ctrlKey || e.shiftKey));
+        selectSignal(r.t.row.id, "wave", false);
         renderWaveRows();
       };
       n.ondblclick = () => jumpToSignal(r.t.row.id);
@@ -1245,7 +1395,8 @@ function hscrollGeom() {
 }
 function updateHScroll() {
   const fit = !st.info || (st.view.t0 <= 0 && st.view.t1 >= st.info.end_time);
-  $("wave-hscroll").hidden = fit;
+  $("hscroll-track").hidden = fit;
+  $("wave-hscroll").hidden = fit && $("names-scroll").hidden;
   if (fit) return;
   const { tw, w, room } = hscrollGeom(), thumb = $("hscroll-thumb");
   thumb.style.width = `${tw}px`;
@@ -1282,7 +1433,7 @@ $("hscroll-track").addEventListener("mousedown", (e) => {
   const { span } = hscrollGeom();
   scrollViewTo(st.view.t0 + (before ? -span : span) * 0.9);
 });
-$("wave-hscroll").addEventListener("wheel", (e) => {
+$("hscroll-track").addEventListener("wheel", (e) => {
   e.preventDefault();
   const { span } = hscrollGeom();
   scrollViewTo(st.view.t0 + ((e.deltaY || e.deltaX) / 400) * span);
@@ -1533,7 +1684,7 @@ function openMenu(m) {
   for (const k of ["undo", "redo"]) { const b = m.querySelector(`[data-act="${k}"]`); if (b) b.disabled = $(`btn-${k}`).disabled; }
   // A check by what is shown now: the bottom pane's tab, the source bar's use.
   const msgs = $("wave-pane").classList.contains("messages");
-  const on = { "tab-wave": !msgs, "tab-messages": msgs, find: findMode === "find", goto: findMode === "line" };
+  const on = { "tab-wave": !msgs && !sourceOnly(), "tab-messages": msgs && !sourceOnly(), "source-only": sourceOnly(), find: findMode === "find", goto: findMode === "line" };
   for (const b of m.querySelectorAll("button.check")) b.classList.toggle("checked", !!on[b.dataset.act]);
   const pop = m.querySelector(".menu-pop"), r = m.getBoundingClientRect();
   pop.hidden = false;
@@ -1554,8 +1705,9 @@ const menuActs = {
   undo, redo,
   find: () => openFind(null),
   goto: openGoto,
-  "tab-wave": () => showTab("wave"),
-  "tab-messages": () => showTab("messages"),
+  "tab-wave": () => { setSourceOnly(false); showTab("wave"); },
+  "tab-messages": () => { setSourceOnly(false); showTab("messages"); },
+  "source-only": () => setSourceOnly(!sourceOnly()),
 };
 for (const b of document.querySelectorAll("#menubar [data-act]")) b.onclick = () => menuActs[b.dataset.act]();
 document.addEventListener("keydown", (e) => {
@@ -1572,10 +1724,13 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT") return;
   if (e.key === "Delete") removeSelected();
+  // H: the hierarchy in the waveform's names, shown or not.
+  if ((e.key === "h" || e.key === "H") && !e.ctrlKey && !e.altKey) $("opt-wave-path").click();
   if ((e.key === "m" || e.key === "M") && !e.ctrlKey && !e.altKey) addMarker(st.cursor);
   // G: the selected rows into a new group (Ctrl+G is Go to line). The key is not also typed
   // into the name box the dialog opens with.
   if ((e.key === "g" || e.key === "G") && !e.ctrlKey && !e.altKey && st.selectedRows.size) { e.preventDefault(); groupTracks(selectedTracks()); }
+  if (e.altKey) return; // Alt+arrows: back and forward in the source
   if (e.key === "ArrowRight") $("edge-next").click();
   if (e.key === "ArrowLeft") $("edge-prev").click();
 });
@@ -1849,14 +2004,32 @@ async function runTrace(signalId, role) {
 
 /// Shows a source file outside any Instance (class code), read-only and without Annotations.
 async function showFile(file, line, signalId) {
+  navLeave();
   const text = await call("file_source", { file });
   st.source = { file, text, scope_path: file, instance: null, line };
   st.names = new Map();
+  st.insts = new Map();
+  st.macroUses = new Map();
   st.ann = new Map();
+  await readMarks();
   $("source-title").textContent = `${file}  (class code; not traced)`;
   renderSource();
   scrollToLine(line);
+  navPush();
   if (signalId != null) selectSignal(signalId, "rtl");
+}
+
+/// Shows a file the one shown includes: read in the same Instance, so its names and values stay.
+async function showInclude(file, line = null) {
+  navLeave();
+  const text = await call("file_source", { file });
+  st.source = { ...st.source, file, text, line, included: true };
+  st.macroUses = new Map();
+  await readMarks();
+  $("source-title").textContent = `${st.source.scope_path}  —  included file  (${file})`;
+  renderSource();
+  if (line) scrollToLine(line); else $("source").scrollTop = 0;
+  navPush();
 }
 
 /// Shows the source line of a site, in the Instance of the Signal named there.
@@ -1864,12 +2037,7 @@ async function jumpToSite(signalId, line) {
   const t = await call("signal_target", { signal: signalId });
   if (!t) return;
   const scope = await revealScope(t.scope_path);
-  if (scope != null) {
-    for (const n of treeNodes.values()) n.el.classList.toggle("selected", n.node.id === scope);
-    st.scope = scope;
-    const kids = await call("children", { scope });
-    renderSignals(kids.signals, treeNodes.get(scope)?.node);
-  }
+  if (scope != null) await markScope(scope);
   await showSource(t.scope, line);
   selectSignal(signalId, "rtl");
 }
@@ -1978,10 +2146,14 @@ async function setAlias(ids, names) {
 }
 
 // ---------- context menu ----------
-function contextMenu(e, signalId, fromWave, extra = []) {
+/// `track`: the waveform row clicked, when the menu is one's.
+function contextMenu(e, signalId, track = null, extra = []) {
+  const fromWave = !!track;
   e.preventDefault();
   // A right-click on one of the selected rows keeps them selected (the menu acts on them all).
-  selectSignal(signalId, fromWave ? "wave" : "rtl", !(fromWave && selectedTracks().some((t) => t.row.id === signalId)));
+  if (fromWave && !selectedTracks().includes(track)) selectTracks([track]);
+  selectSignal(signalId, fromWave ? "wave" : "rtl", !fromWave);
+  if (fromWave) renderWaveRows();
   const items = [
     ["Trace Driver", "D", () => runTrace(signalId, "driver")],
     ["Trace Load", "L", () => runTrace(signalId, "load")],
@@ -1990,7 +2162,7 @@ function contextMenu(e, signalId, fromWave, extra = []) {
     fromWave ? ["Go to declaration", "dbl-click", () => jumpToSignal(signalId)] : ["Add to waveform", "dbl-click", () => addSignal(signalId)],
   ];
   if (fromWave) {
-    const t = st.tracks.find((x) => x.row.id === signalId);
+    const t = track;
     items.push(["Copy value", "", () => copyText(t?.value ?? "", "value")], ["Copy name", "", () => copyText(t?.row.path ?? "", "name")],
       ["Copy name = value", "Ctrl+C", () => copyRows()]);
   }
@@ -2024,12 +2196,12 @@ function placeInWindow(m, x, y) {
 document.addEventListener("mousedown", () => ($("ctx-menu").hidden = true));
 $("source").addEventListener("contextmenu", (e) => {
   const sid = e.target.dataset?.signal;
-  if (sid) contextMenu(e, Number(sid), false);
+  if (sid) contextMenu(e, Number(sid));
   else e.preventDefault();
 });
 $("signals").addEventListener("contextmenu", (e) => {
   const row = e.target.closest(".sigrow");
-  if (row?.dataset.signal) contextMenu(e, Number(row.dataset.signal), false);
+  if (row?.dataset.signal) contextMenu(e, Number(row.dataset.signal));
 });
 $("wave-names").addEventListener("contextmenu", (e) => {
   const i = Number(e.target.closest(".row")?.dataset.i ?? -1);
@@ -2049,7 +2221,7 @@ $("wave-names").addEventListener("contextmenu", (e) => {
   const ts = st.selectedRows.has(r.ti) ? selectedTracks() : [r.t];
   const extra = [["Group rows…", "G", () => groupTracks(ts)]];
   if (ts.some((t) => t.group)) extra.push(["Remove from group", "", () => ungroupTracks(ts.filter((t) => t.group))]);
-  contextMenu(e, r.t.row.id, true, extra);
+  contextMenu(e, r.t.row.id, r.t, extra);
 });
 document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" || st.selected == null || e.ctrlKey || e.altKey) return;
@@ -2135,8 +2307,8 @@ $("open-dialog").addEventListener("close", async () => {
   undoStack.length = redoStack.length = 0;
   await openDesign(st.lastReq);
 });
-$("btn-reindex").onclick = async () => { status("Re-indexing…"); st.info = await call("reindex"); afterOpen(st.lastReq); };
-$("btn-reload").onclick = () => reloadWave("Waveform reloaded");
+$("btn-reindex").onclick = () => reload("Reloaded", true);
+$("btn-reload").onclick = () => reload("Reloaded");
 $("btn-load-wave").onclick = () => loadWave();
 
 /// Loads a Waveform File (asked for when `path` is not given) into the open design: the rows
@@ -2167,7 +2339,27 @@ async function loadWave(path = null) {
 $("btn-editor").onclick = () => {
   if (!st.source?.file) return;
   const hl = $("source").querySelector(".ln.hl");
-  call("open_external", { file: st.source.file, line: Number(hl?.dataset.line ?? st.source.line ?? 1) });
+  call("open_external", { file: st.source.file, line: Number(hl?.dataset.line ?? st.source.line ?? 1), editor: cfg.editor });
+};
+/// The editor to open files in: `cmd` with {file} and {line}; null for the default.
+function setEditor(cmd) {
+  cfg.editor = cmd;
+  saveSettings({ editor: cmd });
+  status(cmd ? `Editor: ${cmd}` : "Editor: the default");
+}
+$("btn-editor-pick").onclick = async (e) => {
+  const at = e.currentTarget.getBoundingClientRect();
+  const list = await invoke("editor_list");
+  const check = (on) => (on ? "✓" : "");
+  const items = list.installed.map(([name, cmd]) => [esc(name), check(cfg.editor === cmd), () => setEditor(cmd)]);
+  items.unshift([`Default <span class="key">${esc(list.default)}</span>`, check(!cfg.editor), () => setEditor(null)]);
+  const custom = cfg.editor && !list.installed.some(([, c]) => c === cfg.editor);
+  items.push([custom ? `Other… <span class="key">${esc(cfg.editor)}</span>` : "Other…", check(custom), async () => {
+    const cmd = await askName("Editor command: {file} and {line} stand for the file and line", cfg.editor || list.default);
+    if (!cmd) return;
+    setEditor(cmd.includes("{file}") ? cmd : `${cmd} {file}`);
+  }]);
+  showMenu({ preventDefault() {}, clientX: at.right, clientY: at.bottom + 2 }, items);
 };
 $("diag-link").onclick = async (e) => {
   e.preventDefault();
@@ -2175,7 +2367,7 @@ $("diag-link").onclick = async (e) => {
   $("diag-list").innerHTML = list.map((d) => `<div class="diag-${d.severity}">${esc(d.severity)}: ${d.loc ? esc(`${d.loc.file}:${d.loc.line}: `) : ""}${esc(d.message)}</div>`).join("");
   $("diag-dialog").showModal();
 };
-window.addEventListener("resize", () => viewChanged());
+window.addEventListener("resize", () => { viewChanged(); updateNamesScroll(); });
 
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]); }
 
@@ -2235,6 +2427,82 @@ async function restoreSession(ui) {
   status(`Session restored` + (missing.length ? `; ${missing.length} signal(s) not in the design: ${missing.slice(0, 3).join(", ")}` : ""));
 }
 
+// ---------- signal lists: the waveform's rows, saved as an rc file ----------
+// One line per row and group, in order:
+//   addGroup [-collapsed] <name>  …  endGroup
+//   addSignal [-expanded] <path in the design>
+function signalsText() {
+  const out = ["# muzio signal list: the rows of the waveform (File > Restore signals..., or muzio -rc <file>)"];
+  let g = null;
+  for (const t of st.tracks) {
+    if (t.group !== g) {
+      if (g) out.push("endGroup");
+      g = t.group;
+      if (g) out.push(`addGroup ${g.collapsed ? "-collapsed " : ""}${g.name}`);
+    }
+    out.push(`addSignal ${t.expanded ? "-expanded " : ""}${t.row.path}`);
+  }
+  if (g) out.push("endGroup");
+  return out.join("\n") + "\n";
+}
+/// The rows of a signal list, [{path, expanded, group}]; null when the text is not one.
+function parseSignals(text) {
+  const rows = [];
+  let group = null;
+  for (const line of text.split("\n")) {
+    const m = /^\s*(addSignal|addGroup|endGroup)\b\s*(?:(-expanded|-collapsed)\s+)?(.*?)\s*$/.exec(line);
+    if (!m) continue;
+    if (m[1] === "addSignal") { if (m[3]) rows.push({ path: m[3], expanded: m[2] === "-expanded", group }); }
+    else group = m[1] === "addGroup" ? makeGroup(m[3] || newGroupName(), m[2] === "-collapsed") : null;
+  }
+  return rows.length ? rows : null;
+}
+const RC_FILES = [{ name: "Signal lists (*.rc)", extensions: ["rc"] }, { name: "All files", extensions: ["*"] }];
+let signalsFile = null; // the list last saved or restored
+async function saveSignals() {
+  if (!st.tracks.length) { status("No signals in the waveform to save"); return; }
+  const cwd = st.lastReq?.cwd ?? "";
+  let p = await pickPath("save", "Save signals as", signalsFile ?? (cwd ? `${cwd.replace(/\/$/, "")}/` : null), RC_FILES, basename(signalsFile ?? "signal.rc"));
+  if (!p) return;
+  if (!/\.[^/]*$/.test(basename(p))) p += ".rc";
+  await call("signals_write", { path: p, text: signalsText() });
+  signalsFile = p;
+  status(`${st.tracks.length} signal(s) saved to ${p}`);
+}
+/// Shows the rows of a signal list (asked for when `path` is not given) in place of the ones
+/// shown. The signals present in the waveform are shown, whichever file it is; the others are
+/// listed in Messages.
+async function restoreSignals(path = null) {
+  if (!st.info) { status("Open a design first"); return; }
+  const cwd = st.lastReq?.cwd ?? "";
+  path ??= await pickPath("file", "Restore signals", signalsFile ?? (cwd ? `${cwd.replace(/\/$/, "")}/` : null), RC_FILES);
+  if (!path) return;
+  let text;
+  try { text = await call("signals_read", { path }); } catch { return; } // the error is on the status line
+  const list = parseSignals(text);
+  if (!list) { status(`${path}: no signals in it`); return; }
+  const ids = await call("signals_by_path", { paths: list.map((r) => r.path) });
+  const known = await call("signal_rows", { signals: ids.filter((id) => id != null) });
+  const bound = new Map(known.filter(Boolean).map((r) => [r.id, r.bound]));
+  // With no Waveform File loaded, those in the design.
+  const there = (id) => id != null && (st.info.wave ? bound.get(id) : bound.has(id));
+  const missing = list.filter((_, i) => !there(ids[i])).map((r) => r.path);
+  if (missing.length) logMsg(`${basename(path)}: ${missing.length} signal(s) not in ${st.info.wave ? "the waveform" : "the design"}: ${missing.join(", ")}`, { level: "warn" });
+  if (missing.length === list.length) { status(`${basename(path)}: none of its ${list.length} signals is in ${st.info.wave ? "the waveform" : "the design"}; the rows stay`); return; }
+  remember();
+  for (const t of st.tracks) if (t.loading) invoke("cancel_track", { key: t.key });
+  st.tracks = []; st.selectedRows.clear();
+  for (const [i, r] of list.entries()) {
+    if (!there(ids[i])) continue;
+    for (const t of await addSignals([ids[i]], { fetch: false })) { t.expanded = r.expanded && t.row.is_struct; t.group = r.group; }
+  }
+  signalsFile = absolute(path, cwd);
+  await refetchTracks();
+  status(`${basename(path)}: ${list.length - missing.length} signal(s) restored` + (missing.length ? `, ${missing.length} missing (see Messages)` : ""));
+}
+$("btn-save-signals").onclick = saveSignals;
+$("btn-restore-signals").onclick = () => restoreSignals();
+
 // ---------- Scope Binding Rules ----------
 function ruleRow(r = { wave_scope: "", design_scope: "" }) {
   const tr = document.createElement("tr");
@@ -2281,31 +2549,95 @@ $("bind-dialog").addEventListener("close", async () => {
 });
 
 // ---------- automatic reload when the simulation rewrites the Waveform File ----------
-let loadedStamp = null, seenStamp = null;
-async function reloadWave(reason) {
-  const oldEnd = st.info?.end_time ?? 0;
-  // A view that showed the whole file keeps showing it as the simulation goes on.
-  const whole = st.view.t0 <= 0 && st.view.t1 >= oldEnd;
-  const stamp = JSON.stringify(await call("wave_stamp"));
-  try { st.info = await call("reload_wave"); }
-  catch { loadedStamp = stamp; return; } // keep the old data; try again when the file changes
-  loadedStamp = stamp;
-  // The Session is new: the aliases set by hand go to it again.
-  for (const [id, names] of st.aliases) await call("alias_set", { signals: [id], names });
-  if (whole) st.view = { t0: 0, t1: Math.max(1, st.info.end_time) };
-  st.cursor = Math.min(st.cursor, st.info.end_time);
-  for (const t of st.tracks) t.row = (await call("signal_row", { signal: t.row.id })) ?? t.row;
-  await refetchTracks();
-  await refreshAnnotations();
-  status(reason);
+let loadedStamp = null, seenStamp = null, reloading = false;
+/// Reloads the Waveform File and, when its sources changed (or `force`), the RTL: what is
+/// shown stays shown.
+async function reload(reason, force = false) {
+  if (reloading) return;
+  if (!st.info) { status("Open a design first"); return; }
+  reloading = true;
+  nav.off++;
+  try {
+    const oldEnd = st.info.end_time;
+    // A view that showed the whole file keeps showing it as the simulation goes on.
+    const whole = st.view.t0 <= 0 && st.view.t1 >= oldEnd;
+    const stamp = JSON.stringify(await invoke("wave_stamp").catch(() => null));
+    status("Reloading…", false);
+    const paths = await pathsShown();
+    let r;
+    try { r = await call("reload", { force }); }
+    catch { loadedStamp = stamp; return; } // keep the old data; try again when the file changes
+    loadedStamp = stamp;
+    st.info = r.info;
+    showDesignState();
+    if (whole) st.view = { t0: 0, t1: Math.max(1, st.info.end_time) };
+    st.cursor = Math.min(st.cursor, st.info.end_time);
+    let lost = [];
+    if (r.reindexed) lost = await toNewIds(paths);
+    // The Session is new: the aliases set by hand go to it again.
+    for (const [id, names] of st.aliases) await call("alias_set", { signals: [id], names });
+    const rows = await call("signal_rows", { signals: st.tracks.map((t) => t.row.id) });
+    st.tracks.forEach((t, i) => (t.row = rows[i] ?? t.row));
+    if (r.reindexed) await showAgain(paths);
+    await refetchTracks();
+    await refreshAnnotations();
+    if (r.rtl_error) logMsg(`The RTL could not be reloaded: ${r.rtl_error}`, { level: "error" });
+    if (lost.length) logMsg(`No longer in the design, taken off the waveform: ${lost.join(", ")}`, { level: "warn" });
+    status(r.rtl_error ? `${reason}; the RTL was not (see Messages)` : `${reason}: ${st.info.wave ? "waveform" : ""}${st.info.wave && r.reindexed ? " and " : ""}${r.reindexed ? "RTL" : st.info.wave ? "" : "nothing changed"}`);
+  } finally { nav.off--; reloading = false; }
+}
+/// What is shown, by path, before ids change.
+async function pathsShown() {
+  const ids = [...st.aliases.keys(), ...(st.selected == null ? [] : [st.selected])];
+  const rows = await call("signal_rows", { signals: ids });
+  return {
+    path: new Map(ids.map((id, i) => [id, rows[i]?.path])),
+    rows: selectedTracks(),
+    open: [...treeNodes.values()].filter((t) => t.loaded && !t.childrenEl.hidden).map((t) => t.node.path).sort((a, b) => a.length - b.length),
+    treeTop: $("tree").scrollTop,
+    scope: treeNodes.get(st.scope)?.node.path ?? null,
+    place: st.source?.file ? placeNow() : null,
+  };
+}
+/// Rows, aliases and the selected Signal, to the ids their paths have now. Returns the paths of
+/// rows no longer in the design, which go.
+async function toNewIds(was) {
+  const ids = await call("signals_by_path", { paths: st.tracks.map((t) => t.row.path) });
+  const lost = st.tracks.filter((_, i) => ids[i] == null).map((t) => t.row.path);
+  st.tracks.forEach((t, i) => { t.row = { ...t.row, id: ids[i] }; t.fields = null; });
+  st.tracks = st.tracks.filter((t) => t.row.id != null);
+  selectTracks(was.rows);
+  // The steps to undo hold rows with the old ids.
+  undoStack.length = redoStack.length = 0;
+  undoButtons();
+  const old = [...was.path], now = await call("signals_by_path", { paths: old.map(([, p]) => p ?? "") });
+  const to = new Map(old.map(([id], i) => [id, now[i]]));
+  st.aliases = new Map([...st.aliases].map(([id, names]) => [to.get(id), names]).filter(([id]) => id != null));
+  st.selected = to.get(st.selected) ?? null;
+  st.modules = new Set(await call("module_names"));
+  return lost;
+}
+/// The hierarchy and the source, as they were.
+async function showAgain(was) {
+  st.source = null; // its names are read again
+  await renderTree(false);
+  for (const p of was.open) { const id = await revealScope(p); if (id != null) await toggle(id, true); }
+  const id = was.scope == null ? null : await revealScope(was.scope);
+  if (id != null) await markScope(id); else { st.scope = null; renderSignals([], null); }
+  $("tree").scrollTop = was.treeTop;
+  const mark = st.scope;
+  if (!was.place || !(await showPlace(was.place).catch(() => false))) { if (st.source == null) renderSource(); }
+  // The source's scope may not be the one selected.
+  if (mark != null && st.scope !== mark) await markScope(mark);
+  $("tree").scrollTop = was.treeTop;
 }
 setInterval(async () => {
-  if (!st.info?.wave) return;
+  if (!st.info?.wave || reloading) return;
   let stamp;
   try { stamp = JSON.stringify(await invoke("wave_stamp")); } catch { return; }
   if (loadedStamp === null) { loadedStamp = seenStamp = stamp; return; }
   // Reload once the file stopped changing for one poll (the simulator finished writing).
-  if (stamp !== loadedStamp && stamp === seenStamp) await reloadWave("Waveform File changed on disk: reloaded");
+  if (stamp !== loadedStamp && stamp === seenStamp) await reload("The Waveform File changed on disk: reloaded");
   seenStamp = stamp;
 }, 2000);
 
@@ -2326,7 +2658,7 @@ const LAYOUT = {
     max: () => $("wave-pane").clientWidth - $("wave-head-names").offsetWidth - 200 },
 };
 const FONT_PANES = ["hierarchy", "signals", "source"];
-const cfg = { dir: null, path: "", layout: {}, fonts: {}, annotate: true, kinds: new Set(SIG_KINDS), snap: false };
+const cfg = { dir: null, path: "", layout: {}, fonts: {}, annotate: true, kinds: new Set(SIG_KINDS), snap: false, wavePath: true, editor: null };
 const onOff = (v, dflt) => (v == null ? dflt : !/^(off|false|no|0)$/i.test(v));
 
 /// Sizes a pane within its limits now; `cfg.layout` keeps what was asked, so a window made
@@ -2381,6 +2713,8 @@ async function loadSettings(dir) {
   renderSignals(shownSignals.signals, shownSignals.node);
   cfg.snap = onOff(val["wave.snap"], false);
   $("opt-snap").checked = cfg.snap;
+  setWavePath(onOff(val["wave.hierarchy"], true));
+  cfg.editor = val.editor || null;
   applyLayout(); applyFonts();
   if ($("opt-annotate").checked !== cfg.annotate) applyAnnotate();
   viewChanged();
@@ -2404,7 +2738,7 @@ document.querySelectorAll(".splitter").forEach((h) => {
     document.body.classList.add("resizing", horiz ? "resizing-col" : "resizing-row");
     const move = (ev) => {
       size = applySize(v, size0 + dir * ((horiz ? ev.clientX : ev.clientY) - start));
-      cancelAnimationFrame(frame); frame = requestAnimationFrame(drawWaves);
+      cancelAnimationFrame(frame); frame = requestAnimationFrame(() => { drawWaves(); updateNamesScroll(); });
     };
     const up = () => {
       document.removeEventListener("mousemove", move);
@@ -2479,6 +2813,14 @@ $("opt-snap").onchange = (e) => {
   cfg.snap = e.target.checked;
   saveSettings({ "wave.snap": cfg.snap ? "on" : "off" });
 };
+function setWavePath(on) {
+  cfg.wavePath = $("opt-wave-path").checked = on;
+  renderWaveRows();
+}
+$("opt-wave-path").onchange = (e) => {
+  setWavePath(e.target.checked);
+  saveSettings({ "wave.hierarchy": cfg.wavePath ? "on" : "off" });
+};
 $("opt-annotate").onchange = (e) => {
   cfg.annotate = e.target.checked;
   saveSettings({ "source.values": cfg.annotate ? "on" : "off" });
@@ -2536,9 +2878,10 @@ $("settings-dialog").addEventListener("close", () => {
   const req = await invoke("startup_args");
   await loadSettings(req?.cwd ?? "");
   if (req) {
-    st.lastReq = { ...req, session: null };
+    st.lastReq = { ...req, session: null, signals: null };
     await openDesign(req);
     await restoreSession(req.session?.ui);
+    if (req.signals) await restoreSignals(req.signals);
   } else status("Open a design: Open…  (or start with: muzio -f run.f -top tb_top -wave sim.fst  |  muzio -session x.muzio)");
   // A UI test (MUZIO_UI_TEST), run in this page's global scope.
   const uiTest = await invoke("ui_test_script").catch((e) => { console.error(e); return null; });

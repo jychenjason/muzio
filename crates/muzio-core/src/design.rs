@@ -137,8 +137,26 @@ pub struct Diagnostic {
     pub loc: Option<Loc>,
 }
 
+/// What the preprocessor did to a source file.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SourceMarks {
+    pub includes: Vec<Include>,
+    /// Text left out by `ifdef and the like: from (line, column) up to (line, column).
+    pub inactive: Vec<[u32; 4]>,
+}
+
+/// An `include: where the file's name is written, and the file.
+#[derive(Debug, Clone, Serialize)]
+pub struct Include {
+    pub line: u32,
+    pub col: u32,
+    pub len: u32,
+    pub target: String,
+}
+
 #[derive(Debug)]
 pub struct DesignDb {
+    marks: HashMap<String, SourceMarks>,
     scopes: HashMap<ScopeId, Scope>,
     signals: HashMap<SignalId, Signal>,
     types: HashMap<TypeId, TypeInfo>,
@@ -353,8 +371,27 @@ impl DesignDb {
             }
         }
 
+        let mut marks: HashMap<String, SourceMarks> = HashMap::new();
+        if let Ok(mut q) = c.prepare("SELECT file, line, col, len, target FROM includes ORDER BY line, col") {
+            for r in q.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, i64>(4)?)))? {
+                let (file, line, col, len, target) = r?;
+                if let (Some(f), Some(t)) = (files_by_id.get(&file), files_by_id.get(&target)) {
+                    marks.entry(f.clone()).or_default().includes.push(Include { line, col, len, target: t.clone() });
+                }
+            }
+        }
+        if let Ok(mut q) = c.prepare("SELECT file, line, col, end_line, end_col FROM inactive ORDER BY line, col") {
+            for r in q.query_map([], |r| Ok((r.get::<_, i64>(0)?, [r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?])))? {
+                let (file, at) = r?;
+                if let Some(f) = files_by_id.get(&file) {
+                    marks.entry(f.clone()).or_default().inactive.push(at);
+                }
+            }
+        }
+
         let packages = scopes.values().filter(|s| s.kind == "package").map(|s| s.path.clone()).collect();
         Ok(Self {
+            marks,
             macro_expansions,
             lazy,
             param_values,
@@ -553,6 +590,11 @@ impl DesignDb {
         self.files.iter().any(|(p, _)| p == path)
     }
 
+    /// The `include directives and the inactive text of a source file.
+    pub fn source_marks(&self, path: &str) -> SourceMarks {
+        self.marks.get(path).cloned().unwrap_or_default()
+    }
+
     pub fn stale_files(&self) -> Vec<String> {
         self.files
             .iter()
@@ -567,6 +609,7 @@ pub(crate) mod tests_support {
     /// A database with nothing in it.
     pub fn empty_db() -> super::DesignDb {
         super::DesignDb {
+            marks: Default::default(),
             scopes: Default::default(),
             signals: Default::default(),
             types: Default::default(),

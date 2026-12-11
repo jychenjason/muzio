@@ -77,7 +77,9 @@ muzio -f run.f -top tb_top -wave sim.fst
 | `-top <module>` | the Top to elaborate (also `--top`) |
 | `-wave <file>` | VCD or FST (also `--wave`, `-ssf`); optional: see **Load wave…** below |
 | `-vtop <map>` | Scope Binding Rules, one `wave_scope design_scope` per line (`#` comments) |
+| `-rc <file>` | the waveform's signals to restore, as saved by **File ▸ Save signals…** (also `-sswr`) |
 | `-session <x.muzio>` | reopen a saved Session (design, waveform, rows, cursor, view) |
+| `--help` | print how to use the command line, and exit (also `-h`) |
 | `--version` | print the version (also in the window title and **Help ▸ About muzio…**, with the build time and commit) |
 
 With no options, **File ▸ Open…** asks for the same things. The first open of a design runs the
@@ -88,18 +90,20 @@ re-index).
 **RTL first, waveform later.** Leave out `-wave` (or the Open dialog's Waveform File) to browse
 the design alone; rows added show `(no data)`. **File ▸ Load wave…** then loads a VCD or
 FST into the open design without indexing it again: the rows shown are read from it, aliases set
-by hand are kept, and **Reload wave** and the reload when the file changes on disk apply to it.
+by hand are kept, and **Reload wave and RTL** and the reload when the file changes on disk apply to it.
 Loading another file the same way switches to it.
 
-`MUZIO_EDITOR` sets the command for **Open in editor**, with `{file}` and `{line}`
-(default `code -g {file}:{line}`).
+**Open in editor** (the source pane's title) opens the file at the line shown; the **▾** beside it
+chooses the editor: one of those installed, or **Other…**, a command with `{file}` and `{line}`
+(kept in `muzio.rc`). With none chosen: `MUZIO_EDITOR`, a command of the same form, else the first
+editor installed.
 
 ## Use
 
-**Menu bar.** **File**: Open… (Ctrl+O), Load wave…, Reload wave, Save session… (Ctrl+S), Exit
+**Menu bar.** **File**: Open… (Ctrl+O), Load wave…, Reload wave and RTL, Save signals…, Restore signals…, Save session… (Ctrl+S), Exit
 (Ctrl+Q; asks first, as the window's close button does).
 **Edit**: Undo, Redo, Find in source (Ctrl+F), Go to line (Ctrl+G). **View**: Source values, the
-three syncs (below), the Waveform or Messages tab. A check marks what is shown: the tab, and
+three syncs (below), Source only (Ctrl+J), the Messages or Waveform tab. A check marks what is shown: the tab, and
 Find or Go to line while its box is open. **Tools**: Scope bindings…, Settings…. **Help**: About muzio… (logo, version, build time,
 commit, platform, Tauri, WebKit and slang versions; **Copy** for a bug report). The
 **Radix** stays on the bar beside them. What is open (filelist, Top, the Waveform File in full, the directory) is written to
@@ -122,8 +126,8 @@ Messages when it opens or a waveform is loaded.
 **Finding and moving around**
 - **An Instance clicked in the hierarchy** (or found by name): its Signals are listed, and the
   source shows its parent's Module at the line where it is instantiated, with the parent's
-  values. Double-click its name there for its own Module. A Top and a generate block show their
-  own source.
+  values. Double-click its name there for its own Module. A Top, a generate
+  or begin-end block (`unnamedblk1`), a function and a task show their own source.
 - **Instances made by a macro** (`` `U3D_DUT(a, clk_a, …) `` expanding to an instantiation) are
   shown at the line where the macro is used, not inside its definition. A **+** beside that line
   number shows, under it, what the macro expands to, with the arguments put in (its names are
@@ -138,6 +142,15 @@ Messages when it opens or a waveform is loaded.
   words, Esc to close. The values printed in the source are not searched.
 - **Go to a line**: **Ctrl+G** opens a box for the line number (the text being found stays in
   the find box), or type `:123` in the find box.
+- **Back and forward** (**◀ ▶** in the source's title, Alt+← / Alt+→, or a mouse's side buttons):
+  through the places the source showed, while tracing or otherwise.
+- **Source only** (Ctrl+J, **View ▸ Source only**, or **▾** at the bottom pane's right) hides
+  Messages and the Waveform for now; the same again, or the button on the status line (which
+  counts what came meanwhile), brings them back.
+- **Included files**: a click on the file name of an `` `include "…" `` shows that file, its names
+  still those of the Instance.
+- **Conditional code**: text that `` `ifdef ``, `` `ifndef ``, `` `elsif `` and `` `else `` leave out (nested too)
+  is dark and has no links. In a file included several times, text is left out only if it was each time.
 - **Module names** in the source (blue, dotted underline): a double-click goes to where that
   Module is instantiated; if it is instantiated in more than one place, the places are listed in
   **Messages** to choose from and the first is shown. **Instance names** (green): a
@@ -145,7 +158,7 @@ Messages when it opens or a waveform is loaded.
   loop's several are listed and the first is opened).
 
 **Messages** (the tab shown at start; adding signals brings up the waveform)
-- The bottom pane's second tab, next to **Waveform**: the status line's messages, errors, and the
+- The bottom pane's first tab, before **Waveform**: the status line's messages, errors, and the
   lists the commands above produce, with the time of each. Click an entry's line to go there.
   The tab shows how many results and warnings came while it was hidden. **status messages** off
   keeps only those; **Clear** empties it.
@@ -186,7 +199,9 @@ Messages when it opens or a waveform is loaded.
 | find a value | type it in **find value** (in the current radix, with or without its base: `15`, `'h15`, `8'h15`), Enter |
 | cancel a long search | Esc or **Cancel** |
 | select rows | click; Ctrl+click adds or takes away one, Shift+click the rows from the last one clicked |
-| remove rows | select, Delete |
+| remove rows | select, Delete (of several rows of one signal, only those selected) |
+| names without their hierarchy | **hierarchy** off beside **Signal**, or **H**; rows drag and go to their declaration as before |
+| the rest of a long name | the scroll bar under the names column, or Shift + wheel over it |
 | move rows | drag them up or down within the names column (a line shows where they go); the selected rows go together. Dragged out of the column onto the source, a row goes to its declaration |
 | groups of rows | select rows, **G** (or right-click, **Group rows…**), name it: see below |
 | other times when zoomed in | the scroll bar under the waves (shown unless at **Fit**): drag its thumb, click beside it for a page, or turn the wheel on it; Shift+wheel on the waves |
@@ -197,7 +212,12 @@ Messages when it opens or a waveform is loaded.
 Reading a large file happens in the background: a row being read shows `loading NN%` and the
 rest of the app keeps working.
 
-**Waveform File changes.** When the simulation rewrites the file, `muzio` reloads it once the file
+**Reload.** **File ▸ Reload wave and RTL** reads the Waveform File again and, if a source file or
+filelist changed, indexes the design again; the rows, groups, hierarchy and source stay as they
+were (the steps to undo do not). A signal no longer in the design loses its row. If the RTL
+cannot be indexed, the design there was stays.
+
+**Waveform File changes.** When the simulation rewrites the file, `muzio` reloads it, and the RTL if that changed, once the file
 stops changing (checked every 2 s). A view that showed the whole file grows with it. A file
 that cannot be read yet (an FST still being written) keeps the old data on screen.
 
@@ -226,6 +246,8 @@ font.source = Ubuntu Mono        # also font.hierarchy, font.signals
 font.source.size = 15
 source.values = off              # on (default) | off
 signals.show = input,output      # all (default), or some of input, output, inout, internal, parameter
+wave.hierarchy = off             # on (default) | off: signal names in the waveform with their path
+editor = gvim +{line} {file}     # for Open in editor
 wave.snap = on                   # off (default) | on: Snap to changes
 ```
 
@@ -248,6 +270,11 @@ rows. Rows dragged onto the middle of a header go into that group, at its end; d
 rows they join the group there, and dropped below all rows they leave it. Dragging a header moves
 the whole group. **Remove from group** on a row's menu takes it out, below the group. A group with
 no rows left goes away. Groups, their names and which are folded are kept in the Session.
+
+**Signal lists.** **File ▸ Save signals…** writes the waveform's rows and groups to an `.rc` file;
+**Restore signals…** (or `muzio -rc <file>`) shows them again in place of the ones shown, with any
+Waveform File: signals it does not have are left out and listed in **Messages**. It is text: `addSignal
+<path>` lines, with `addGroup <name>` … `endGroup` around a group's.
 
 **Sessions.** **File ▸ Save session…** (Ctrl+S) writes the open design, waveform, rules, rows and their groups, Cursor, Markers
 and view to a `.muzio` file; reopen it with `muzio -session x.muzio`.

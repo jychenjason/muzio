@@ -48,6 +48,17 @@ CREATE TABLE param_values (signal_id INTEGER PRIMARY KEY REFERENCES signals(id),
 -- An Instance made by a macro: the outermost macro used, and its instantiation as expanded. The
 -- scope's file/line are where the macro is used.
 CREATE TABLE macro_expansions (scope_id INTEGER PRIMARY KEY REFERENCES scopes(id), macro TEXT NOT NULL, text TEXT NOT NULL);
+-- `include directives: where the file's name is (col counts from 1, len with its quotes), and the
+-- file it names.
+CREATE TABLE includes (
+  file INTEGER NOT NULL REFERENCES files(id), line INTEGER NOT NULL, col INTEGER NOT NULL, len INTEGER NOT NULL,
+  target INTEGER NOT NULL REFERENCES files(id), UNIQUE (file, line, col)
+);
+-- Text that `ifdef, `elsif and `else leave out, from (line, col) up to (end_line, end_col).
+CREATE TABLE inactive (
+  file INTEGER NOT NULL REFERENCES files(id),
+  line INTEGER NOT NULL, col INTEGER NOT NULL, end_line INTEGER NOT NULL, end_col INTEGER NOT NULL
+);
 CREATE TABLE diagnostics (
   severity TEXT NOT NULL, message TEXT NOT NULL,
   file INTEGER REFERENCES files(id), line INTEGER, col INTEGER

@@ -158,7 +158,7 @@ test("a click below the last row still sets the Cursor", async () => {
 test("a horizontal scroll bar under the waves, unless the whole file is in view", async () => {
   await until(() => st.info && qa("#tree .node").length > 2, "loaded");
   if (!st.tracks.length) await addPaths(["tb_top.clk"]);
-  const bar = q("#wave-hscroll"), thumb = q("#hscroll-thumb"), track = q("#hscroll-track");
+  const bar = q("#hscroll-track"), thumb = q("#hscroll-thumb"), track = q("#hscroll-track");
   const end = st.info.end_time;
   q("#zoom-fit").click();
   await sleep(0);

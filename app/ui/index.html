@@ -13,7 +13,10 @@
         <div class="menu-pop" hidden>
           <button id="btn-open" title="Open Filelist / Waveform File">Open…<span class="key">Ctrl+O</span></button>
           <button id="btn-load-wave" title="Load a Waveform File (FST or VCD) into the open design, without indexing it again">Load wave…</button>
-          <button id="btn-reload" title="Reload the Waveform File (also automatic when the file changes)">Reload wave</button>
+          <button id="btn-reload" title="Reload the Waveform File, and the RTL if its files changed (also automatic when the Waveform File changes)">Reload wave and RTL</button>
+          <hr />
+          <button id="btn-save-signals" title="Save the waveform's signals and groups as an rc file">Save signals…</button>
+          <button id="btn-restore-signals" title="Show the signals of an rc file, those this waveform has">Restore signals…</button>
           <hr />
           <button id="btn-save" title="Save the Session (signals, cursor, markers, bindings)">Save session…<span class="key">Ctrl+S</span></button>
           <hr />
@@ -35,8 +38,9 @@
           <label title="A signal selected in the source is selected in the waveform, and back"><input type="checkbox" id="sync-selection" checked /> Selection sync</label>
           <label title="Selecting an Instance shows its source"><input type="checkbox" id="sync-scope" checked /> Scope sync</label>
           <hr />
-          <button data-act="tab-wave" class="check">Waveform</button>
+          <button data-act="source-only" class="check" title="Hide Messages and the Waveform for now: the source takes their room">Source only<span class="key">Ctrl+J</span></button>
           <button data-act="tab-messages" class="check">Messages</button>
+          <button data-act="tab-wave" class="check">Waveform</button>
         </div></div>
       <div class="menu"><button type="button" class="menu-top">Tools</button>
         <div class="menu-pop" hidden>
@@ -70,8 +74,8 @@
       <div class="splitter col" data-var="--left-w" data-dir="1" title="Drag to resize; double-click to reset"></div>
     </section>
     <section id="source-pane" class="drop-rtl">
-      <div class="pane-title"><span id="source-title">Source</span>
-        <button id="btn-editor" title="Open in external editor ($MUZIO_EDITOR)">Open in editor</button></div>
+      <div class="pane-title"><button type="button" id="nav-back" disabled title="Back: where the source was before (Alt+←)">◀</button><button type="button" id="nav-fwd" disabled title="Forward (Alt+→)">▶</button><span id="source-title">Source</span>
+        <button id="btn-editor" title="Open the file in an editor, at this line">Open in editor</button><button id="btn-editor-pick" title="Which editor to open files in">▾</button></div>
       <div id="find-bar" hidden>
         <input id="find-input" class="find-only" placeholder="find in source (Enter, Shift+Enter); :line to go to a line" spellcheck="false" />
         <span id="find-count" class="find-only"></span>
@@ -95,8 +99,9 @@
   <section id="wave-pane" class="messages">
     <div class="splitter row" data-var="--wave-h" data-dir="-1" title="Drag to resize; double-click to reset"></div>
     <div id="bottom-tabs">
-      <button type="button" class="tab" data-tab="wave">Waveform</button>
       <button type="button" class="tab active" data-tab="messages">Messages <span id="msg-unread"></span></button>
+      <button type="button" class="tab" data-tab="wave">Waveform</button>
+      <button type="button" id="pane-hide" title="Source only: hide this pane for now (Ctrl+J)">▾</button>
     </div>
     <div id="msg-view">
       <div id="msg-toolbar"><button id="msg-clear" title="Remove all messages">Clear</button>
@@ -118,7 +123,7 @@
       <span class="sep"></span>
       <span id="cursor-info"></span>
     </div>
-    <div id="wave-head"><div id="wave-head-names">Signal<div class="splitter col" data-var="--names-w" data-dir="1" title="Drag to resize; double-click to reset"></div></div><div id="wave-head-values">Value<div class="splitter col" data-var="--values-w" data-dir="1" title="Drag to resize; double-click to reset"></div></div><canvas id="ruler" height="22"></canvas></div>
+    <div id="wave-head"><div id="wave-head-names">Signal <label title="The whole path of each signal, or its name alone (H). A row drags the same either way."><input type="checkbox" id="opt-wave-path" checked /> hierarchy</label><div class="splitter col" data-var="--names-w" data-dir="1" title="Drag to resize; double-click to reset"></div></div><div id="wave-head-values">Value<div class="splitter col" data-var="--values-w" data-dir="1" title="Drag to resize; double-click to reset"></div></div><canvas id="ruler" height="22"></canvas></div>
     <div id="wave-body">
       <div id="wave-names"></div>
       <div id="wave-values"></div>
@@ -126,9 +131,9 @@
       <div id="wave-empty">Drag signals here from the source or the Signals list.</div>
       <div id="zoom-band" hidden><span></span></div>
     </div>
-    <div id="wave-hscroll" hidden title="Drag to see other times; a click beside the thumb moves a page"><span></span><span></span><div id="hscroll-track"><div id="hscroll-thumb"></div></div></div>
+    <div id="wave-hscroll" hidden><div id="names-cell"><div id="names-scroll" title="The rest of long names (Shift+wheel over them)"><div></div></div></div><span></span><div id="hscroll-track" title="Drag to see other times; a click beside the thumb moves a page"><div id="hscroll-thumb"></div></div></div>
   </section>
-  <footer id="status"><span id="status-msg">Ready</span><a id="diag-link" href="#"></a></footer>
+  <footer id="status"><span id="status-msg">Ready</span><button type="button" id="pane-show" hidden title="Show Messages and the Waveform again (Ctrl+J)">▴ Messages / Waveform</button><a id="diag-link" href="#"></a></footer>
 
   <div id="ctx-menu" hidden></div>
   <div id="sig-kinds-menu" class="popover" hidden>

@@ -70,6 +70,9 @@ struct OpenRequest {
     /// A Session file to restore (`-session <file>`); its content, for the UI.
     #[serde(default)]
     session: Option<serde_json::Value>,
+    /// A signal list to restore (`-rc <file>`), in full.
+    #[serde(default)]
+    signals: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -108,8 +111,36 @@ fn read_rules(path: &Path) -> Result<Vec<ScopeBindingRule>, String> {
     Ok(rules)
 }
 
-/// `muzio -f run.f -top tb_top -wave sim.fst [-vtop map.txt]` (also accepts `--top`, `-ssf`),
-/// or `muzio -session x.muzio`.
+const USAGE: &str = "\
+muzio: a SystemVerilog RTL and waveform debugger
+
+Usage:
+  muzio                                       start, then File > Open...
+  muzio -f <filelist> -top <module> [-wave <file>] [options]
+  muzio -session <file.muzio>
+
+Options:
+  -f <filelist>        the design's files, +incdir+, +define+ (as for a simulator);
+                       its paths are relative to the current directory
+  -top <module>        the Top to elaborate (also --top)
+  -wave <file>         VCD or FST waveform (also --wave, -ssf); can be loaded later
+  -rc <file>           waveform signals to restore, saved with File > Save signals...
+                       (also -sswr)
+  -vtop <map>          Scope Binding Rules, one `wave_scope design_scope` per line
+  -session <file>      reopen a saved Session
+  -h, --help           print this and exit (also -help)
+  -V, --version        print the version and exit
+
+Environment:
+  MUZIO_EDITOR         command for Open in editor, with {file} and {line},
+                       unless one is chosen in muzio
+  MUZIO_INDEX          the indexer to run (default: muzio-index beside muzio)
+
+Example:
+  muzio -f run.f -top tb_top -wave sim.fst -rc signal.rc
+";
+
+/// The command line (see [`USAGE`]).
 fn parse_args() -> Option<OpenRequest> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut req = OpenRequest { cwd: std::env::current_dir().ok()?.display().to_string(), ..Default::default() };
@@ -120,6 +151,7 @@ fn parse_args() -> Option<OpenRequest> {
             "-f" => req.filelist = val,
             "-top" | "--top" => req.top = val,
             "-wave" | "--wave" | "-ssf" => req.wave = val,
+            "-rc" | "--rc" | "-sswr" => req.signals = val.map(|v| Path::new(&req.cwd).join(v).display().to_string()),
             "-vtop" => match val.as_deref().map(|v| read_rules(&Path::new(&req.cwd).join(v))) {
                 Some(Ok(rules)) => req.rules.extend(rules),
                 Some(Err(e)) => eprintln!("muzio: {e}"),
@@ -143,7 +175,8 @@ fn parse_args() -> Option<OpenRequest> {
                     Err(e) => eprintln!("muzio: {}: {e}", path.display()),
                 }
             }
-            _ => {
+            other => {
+                eprintln!("muzio: ignored: {other} (see muzio --help)");
                 i += 1;
                 continue;
             }
@@ -202,6 +235,19 @@ fn run_indexer(req: &OpenRequest, out: &Path) -> CmdResult<()> {
     Ok(())
 }
 
+/// Source files changed since the Design Database was built, and Filelists written after it.
+fn stale_files(l: &Loaded) -> Vec<String> {
+    let mut out = l.session.db.stale_files();
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    if let (Some(f), Some(built)) = (&l.req.filelist, modified(&l.db_path)) {
+        let cwd = Path::new(&l.req.cwd);
+        let (mut sources, mut lists) = (Vec::new(), Vec::new());
+        filelist_sources(cwd, &cwd.join(f), &mut sources, &mut lists, 0);
+        out.extend(lists.iter().filter(|p| modified(p).is_some_and(|t| t > built)).map(|p| p.display().to_string()));
+    }
+    out
+}
+
 fn open_info(l: &Loaded) -> OpenInfo {
     let s = &l.session;
     let d = s.db.diagnostics();
@@ -210,7 +256,7 @@ fn open_info(l: &Loaded) -> OpenInfo {
         end_time: s.end_time(),
         timescale_fs: s.timescale_fs(),
         wave: l.req.wave.clone(),
-        stale_files: s.db.stale_files(),
+        stale_files: stale_files(l),
         errors: d.iter().filter(|d| d.severity == "error" || d.severity == "fatal").count(),
         warnings: d.iter().filter(|d| d.severity == "warning").count(),
         auto_rules: s.binding.auto_rules().to_vec(),
@@ -220,7 +266,10 @@ fn open_info(l: &Loaded) -> OpenInfo {
 fn load(req: OpenRequest, force_index: bool) -> CmdResult<Loaded> {
     let db_path = cache_path(&req);
     if force_index || !db_path.exists() {
-        run_indexer(&req, &db_path)?;
+        // Written beside, then put in place: an indexer that fails leaves the database there was.
+        let new = db_path.with_extension("new");
+        run_indexer(&req, &new)?;
+        std::fs::rename(&new, &db_path).map_err(err)?;
     }
     let wave = req.wave.as_ref().map(|w| Path::new(&req.cwd).join(w));
     let session = Session::open(&db_path, wave.as_deref(), req.rules.clone()).map_err(err)?;
@@ -246,25 +295,53 @@ fn open_design(app: State<App>, req: OpenRequest) -> CmdResult<OpenInfo> {
     Ok(info)
 }
 
-#[tauri::command]
-fn reindex(app: State<App>) -> CmdResult<OpenInfo> {
-    app.cancel_all();
-    let req = with(&app, |l| Ok(l.req.clone()))?;
-    let loaded = load(req, true)?;
-    let info = open_info(&loaded);
-    *app.session.lock().unwrap() = Some(loaded);
-    Ok(info)
+#[derive(Serialize)]
+struct Reloaded {
+    info: OpenInfo,
+    /// The design was indexed again: ids of scopes and Signals are new.
+    reindexed: bool,
+    /// Why the design could not be indexed again (the one there was stays).
+    rtl_error: Option<String>,
 }
 
-/// Reloads the Waveform File after a rerun of the simulation, keeping the Design Database.
-#[tauri::command]
-fn reload_wave(app: State<App>) -> CmdResult<OpenInfo> {
+/// Reloads what changed on disk: the design, indexed again when its sources changed (or
+/// `force`), and the Waveform File.
+// Off the main thread: indexing a large design takes a while.
+#[tauri::command(async)]
+fn reload(app: State<App>, force: bool) -> CmdResult<Reloaded> {
+    let req = with(&app, |l| Ok((force || !stale_files(l).is_empty()).then(|| l.req.clone())))?;
+    let mut rtl_error = None;
+    if let Some(req) = req {
+        match load(req, true) {
+            Ok(loaded) => {
+                app.cancel_all();
+                let info = open_info(&loaded);
+                *app.session.lock().unwrap() = Some(loaded);
+                return Ok(Reloaded { info, reindexed: true, rtl_error });
+            }
+            Err(e) => rtl_error = Some(e),
+        }
+    }
     app.cancel_all();
     with(&app, |l| {
         let wave = l.req.wave.as_ref().map(|w| Path::new(&l.req.cwd).join(w));
         l.session = Session::open(&l.db_path, wave.as_deref(), l.session.rules.clone()).map_err(err)?;
-        Ok(open_info(l))
+        Ok(Reloaded { info: open_info(l), reindexed: false, rtl_error })
     })
+}
+
+/// Reads a signal list (`path` absolute, or relative to the working directory).
+#[tauri::command]
+fn signals_read(app: State<App>, path: String) -> CmdResult<String> {
+    let full = with(&app, |l| Ok(Path::new(&l.req.cwd).join(&path)))?;
+    std::fs::read_to_string(&full).map_err(|e| format!("{}: {e}", full.display()))
+}
+
+/// Writes a signal list.
+#[tauri::command]
+fn signals_write(app: State<App>, path: String, text: String) -> CmdResult<()> {
+    let full = with(&app, |l| Ok(Path::new(&l.req.cwd).join(&path)))?;
+    std::fs::write(&full, text).map_err(|e| format!("{}: {e}", full.display()))
 }
 
 /// Loads a Waveform File into the open design, keeping its Design Database (nothing is indexed
@@ -355,6 +432,7 @@ fn save_session(app: State<App>, path: String, state: serde_json::Value) -> CmdR
         let target = Path::new(&l.req.cwd).join(&path);
         let mut open = l.req.clone();
         open.session = None;
+        open.signals = None;
         if let (Some(dir), Ok(cwd)) = (target.parent(), Path::new(&l.req.cwd).canonicalize()) {
             if let Ok(dir) = dir.canonicalize() {
                 if let Ok(rel) = cwd.strip_prefix(&dir) {
@@ -400,6 +478,12 @@ fn file_source(app: State<App>, file: String) -> CmdResult<String> {
         }
         std::fs::read_to_string(&file).map_err(err)
     })
+}
+
+/// The `include directives and the inactive text of a source file.
+#[tauri::command]
+fn source_marks(app: State<App>, file: String) -> CmdResult<muzio_core::design::SourceMarks> {
+    with(&app, |l| Ok(l.session.db.source_marks(&file)))
 }
 
 #[tauri::command]
@@ -784,16 +868,59 @@ fn diagnostics(app: State<App>) -> CmdResult<Vec<muzio_core::design::Diagnostic>
     with(&app, |l| Ok(l.session.db.diagnostics().to_vec()))
 }
 
-/// Opens a file in the user's editor: `MUZIO_EDITOR` with `{file}` and `{line}`, default `code -g {file}:{line}`.
+/// Editors known, by name: the command, with `{file}` and `{line}`. Those that run in a terminal
+/// get one.
+const EDITORS: &[(&str, &str)] = &[
+    ("VS Code", "code -g {file}:{line}"),
+    ("GVim", "gvim +{line} {file}"),
+    ("Vim (in a terminal)", "x-terminal-emulator -e vim +{line} {file}"),
+    ("Neovim (in a terminal)", "x-terminal-emulator -e nvim +{line} {file}"),
+    ("Emacs", "emacs +{line} {file}"),
+    ("gedit", "gedit {file} +{line}"),
+    ("Xed", "xed +{line} {file}"),
+    ("Kate", "kate -l {line} {file}"),
+    ("NEdit", "nedit +{line} {file}"),
+    ("Sublime Text", "subl {file}:{line}"),
+    ("Nano (in a terminal)", "x-terminal-emulator -e nano +{line} {file}"),
+];
+
+fn on_path(cmd: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(cmd).is_file()))
+}
+
+#[derive(Serialize)]
+struct Editors {
+    /// The installed ones: name and command.
+    installed: Vec<(&'static str, &'static str)>,
+    /// The command used when none is chosen.
+    default: String,
+}
+
+fn editors() -> Editors {
+    let words = |c: &str| c.split_whitespace().filter(|w| !w.starts_with(['-', '+', '{'])).map(str::to_string).collect::<Vec<_>>();
+    let installed: Vec<_> = EDITORS.iter().copied().filter(|(_, c)| words(c).iter().all(|w| on_path(w))).collect();
+    let first = installed.first().map_or(EDITORS[0].1, |e| e.1);
+    let default = std::env::var("MUZIO_EDITOR").ok().filter(|e| !e.trim().is_empty()).unwrap_or_else(|| first.into());
+    Editors { installed, default }
+}
+
 #[tauri::command]
-fn open_external(file: String, line: u32) -> CmdResult<()> {
-    let tpl = std::env::var("MUZIO_EDITOR").unwrap_or_else(|_| "code -g {file}:{line}".into());
+fn editor_list() -> Editors {
+    editors()
+}
+
+/// Opens a file in the user's editor: `editor`, a command with `{file}` and `{line}`; without
+/// one `MUZIO_EDITOR`, or the first editor installed.
+#[tauri::command]
+fn open_external(file: String, line: u32, editor: Option<String>) -> CmdResult<()> {
+    let tpl = editor.filter(|e| !e.trim().is_empty()).unwrap_or_else(|| editors().default);
     let parts: Vec<String> = tpl
         .split_whitespace()
         .map(|p| p.replace("{file}", &file).replace("{line}", &line.to_string()))
         .collect();
-    let (cmd, args) = parts.split_first().ok_or("MUZIO_EDITOR is empty")?;
-    Command::new(cmd).args(args).spawn().map_err(err)?;
+    let (cmd, args) = parts.split_first().ok_or("the editor's command is empty")?;
+    let mut child = Command::new(cmd).args(args).spawn().map_err(|e| format!("cannot run {cmd}: {e}"))?;
+    std::thread::spawn(move || child.wait());
     Ok(())
 }
 
@@ -835,8 +962,10 @@ async fn pick_path(
 
 /// Source files a Filelist names, following nested `-f` (relative to `cwd`) and `-F` (relative
 /// to the Filelist), and `-v` library files. Options and `+incdir+`-style arguments are skipped.
-fn filelist_sources(cwd: &Path, filelist: &Path, out: &mut Vec<PathBuf>, depth: u32) {
+/// The Filelists read go to `lists`.
+fn filelist_sources(cwd: &Path, filelist: &Path, out: &mut Vec<PathBuf>, lists: &mut Vec<PathBuf>, depth: u32) {
     let Ok(text) = std::fs::read_to_string(filelist) else { return };
+    lists.push(filelist.to_path_buf());
     let here = filelist.parent().unwrap_or(cwd).to_path_buf();
     let mut words = text
         .lines()
@@ -849,7 +978,7 @@ fn filelist_sources(cwd: &Path, filelist: &Path, out: &mut Vec<PathBuf>, depth: 
                 if let Some(f) = words.next() {
                     let base = if w == "-F" { &here } else { cwd };
                     if depth < 8 {
-                        filelist_sources(cwd, &base.join(f), out, depth + 1);
+                        filelist_sources(cwd, &base.join(f), out, lists, depth + 1);
                     }
                 }
             }
@@ -875,7 +1004,7 @@ struct FilelistModules {
 fn filelist_modules(cwd: String, filelist: String) -> CmdResult<FilelistModules> {
     let cwd = PathBuf::from(cwd);
     let mut files = Vec::new();
-    filelist_sources(&cwd, &cwd.join(&filelist), &mut files, 0);
+    filelist_sources(&cwd, &cwd.join(&filelist), &mut files, &mut Vec::new(), 0);
     let mut declared = Vec::new();
     let mut uses: std::collections::HashMap<String, usize> = Default::default();
     for f in files {
@@ -1122,6 +1251,10 @@ fn exit_app(app: AppHandle) {
 }
 
 fn main() {
+    if std::env::args().skip(1).any(|a| matches!(a.as_str(), "--help" | "-help" | "-h")) {
+        print!("{USAGE}");
+        return;
+    }
     if std::env::args().skip(1).any(|a| a == "--version" || a == "-V") {
         println!("muzio {VERSION}");
         return;
@@ -1178,8 +1311,9 @@ fn main() {
             instances_of,
             module_names,
             open_design,
-            reindex,
-            reload_wave,
+            reload,
+            signals_read,
+            signals_write,
             load_wave,
             children,
             scope_source,
@@ -1207,6 +1341,8 @@ fn main() {
             signals_by_path,
             save_session,
             open_external,
+            editor_list,
+            source_marks,
             ui_test_script,
             pick_path,
             app_version,

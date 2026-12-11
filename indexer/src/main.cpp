@@ -1,7 +1,9 @@
 // muzio-index: elaborate a SystemVerilog design with slang and write its Design Database (SQLite).
 // Elaboration is best-effort: diagnostics are recorded, and whatever elaborates is indexed.
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <map>
 #include <optional>
 #include <sqlite3.h>
 #include <sstream>
@@ -30,6 +32,8 @@
 #include "slang/driver/Driver.h"
 #include "slang/syntax/AllSyntax.h"
 #include "slang/syntax/SyntaxPrinter.h"
+#include "slang/syntax/SyntaxTree.h"
+#include "slang/syntax/SyntaxVisitor.h"
 #include "slang/text/SourceManager.h"
 
 using namespace slang;
@@ -797,6 +801,135 @@ private:
     };
 };
 
+// What the preprocessor did to the files: which file each `include names, and the text that
+// conditional directives left out.
+class PreprocessIndexer {
+public:
+    PreprocessIndexer(Db& db, Indexer& idx, const SourceManager& sm) : db(db), idx(idx), sm(sm) {}
+
+    void run(const Compilation& comp) {
+        std::map<std::string, std::string> byName; // a name as written -> the file it was found to be
+        std::vector<std::pair<const syntax::IncludeDirectiveSyntax*, std::string>> unresolved;
+        for (auto& tree : comp.getSyntaxTrees()) {
+            for (auto id : tree->getSourceBufferIds()) {
+                auto path = sm.getFullPath(id).string();
+                if (path.empty())
+                    continue;
+                idx.fileId(path); // also a file nothing else refers to (only `define's)
+                buffers[path].push_back(id);
+            }
+            for (auto& inc : tree->getIncludeDirectives()) {
+                if (inc.buffer) {
+                    auto path = sm.getFullPath(inc.buffer.id).string();
+                    byName.emplace(inc.path, path);
+                    include(*inc.syntax, path);
+                }
+                else // not read again (a `pragma once or a guard), or not found
+                    unresolved.emplace_back(inc.syntax, std::string(inc.path));
+            }
+            Finder f(*this);
+            f.node(tree->root());
+        }
+        for (auto& [syntax, name] : unresolved)
+            if (auto it = byName.find(name); it != byName.end())
+                include(*syntax, it->second);
+        regions();
+    }
+
+private:
+    Db& db;
+    Indexer& idx;
+    const SourceManager& sm;
+    // Each reading of a file is a buffer of its own, with the regions left out that time.
+    std::map<std::string, std::vector<BufferID>> buffers;
+    std::unordered_map<uint32_t, std::vector<std::pair<size_t, size_t>>> skipped;
+
+    void include(const syntax::IncludeDirectiveSyntax& inc, const std::string& target) {
+        auto at = inc.fileName.location();
+        if (target.empty() || !sm.isFileLoc(at))
+            return;
+        auto l = idx.loc(at);
+        if (l.file)
+            db.insert("INSERT OR IGNORE INTO includes(file,line,col,len,target) VALUES(?,?,?,?,?)",
+                      {l.file, l.line, l.col, (int64_t)inc.fileName.rawText().size(), idx.fileId(target)});
+    }
+
+    // Conditional directives are trivia of the tokens after them.
+    struct Finder {
+        PreprocessIndexer& p;
+        explicit Finder(PreprocessIndexer& p) : p(p) {}
+
+        void node(const syntax::SyntaxNode& n) {
+            for (uint32_t i = 0; i < n.getChildCount(); i++) {
+                if (auto child = n.childNode(i))
+                    node(*child);
+                else if (auto t = n.childToken(i))
+                    token(t);
+            }
+        }
+        void token(parsing::Token t) {
+            for (auto& trivia : t.trivia()) {
+                for (auto& s : trivia.getSkippedTokens())
+                    token(s);
+                auto s = trivia.syntax();
+                if (!s)
+                    continue;
+                if (auto c = s->as_if<syntax::ConditionalBranchDirectiveSyntax>())
+                    branch(*c, c->expr->getLastToken(), c->disabledTokens);
+                else if (auto u = s->as_if<syntax::UnconditionalBranchDirectiveSyntax>())
+                    branch(*u, u->directive, u->disabledTokens);
+                else
+                    node(*s);
+            }
+        }
+        // The text left out: after the directive, up to the one that ends it (slang leaves a
+        // placeholder there).
+        void branch(const syntax::DirectiveSyntax& d, parsing::Token last, const syntax::TokenList& out) {
+            token(d.directive);
+            if (out.empty())
+                return;
+            auto from = last.range().end(), to = out[out.size() - 1].location();
+            if (p.sm.isFileLoc(from) && from.buffer() == to.buffer() && from.offset() < to.offset())
+                p.skipped[from.buffer().getId()].emplace_back(from.offset(), to.offset());
+        }
+    };
+
+    // Text is inactive when every reading of its file left it out: an included file's branches
+    // may be taken in turns.
+    void regions() {
+        for (auto& [path, ids] : buffers) {
+            std::map<size_t, int> delta;
+            for (auto id : ids) {
+                // One reading's regions may touch or nest: as a union.
+                auto v = skipped[id.getId()];
+                std::sort(v.begin(), v.end());
+                size_t end = 0;
+                for (auto [a, b] : v) {
+                    a = std::max(a, end);
+                    if (a >= b)
+                        continue;
+                    delta[a]++;
+                    delta[b]--;
+                    end = b;
+                }
+            }
+            int depth = 0;
+            std::optional<size_t> start;
+            for (auto [at, d] : delta) {
+                depth += d;
+                if (depth == (int)ids.size() && !start)
+                    start = at;
+                else if (depth < (int)ids.size() && start) {
+                    auto a = idx.loc({ids[0], *start}), b = idx.loc({ids[0], at});
+                    db.insert("INSERT INTO inactive(file,line,col,end_line,end_col) VALUES(?,?,?,?,?)",
+                              {a.file, a.line, a.col, b.line, b.col});
+                    start.reset();
+                }
+            }
+        }
+    }
+};
+
 const char* severityName(DiagnosticSeverity s) {
     switch (s) {
         case DiagnosticSeverity::Ignored: return "ignored";
@@ -836,6 +969,8 @@ int main(int argc, char** argv) {
         indexer.run(root);
 
         TraceIndexer(db, indexer).run(root);
+
+        PreprocessIndexer(db, indexer, *compilation->getSourceManager()).run(*compilation);
 
         size_t errors = 0;
         for (auto& diag : compilation->getAllDiagnostics()) {

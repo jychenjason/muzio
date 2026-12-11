@@ -14,12 +14,12 @@ test("the menu bar lists File, Edit, View and Tools; the toolbar keeps only Radi
   assert(q("#radix").closest("#toolbar") && !q("#radix").closest(".menu-pop"), "Radix stays on the bar");
   mouse(topNamed("File"), "mousedown", 0, 0);
   eq(openPop().length, 1, "one list open");
-  eq(items(openPop()[0]), ["Open…Ctrl+O", "Load wave…", "Reload wave", "Save session…Ctrl+S", "ExitCtrl+Q"]);
+  eq(items(openPop()[0]), ["Open…Ctrl+O", "Load wave…", "Reload wave and RTL", "Save signals…", "Restore signals…", "Save session…Ctrl+S", "ExitCtrl+Q"]);
   const r = openPop()[0].getBoundingClientRect(), t = topNamed("File").getBoundingClientRect();
   assert(Math.abs(r.top - t.bottom) < 2 && Math.abs(r.left - t.left) < 2, `below its name (${r.left},${r.top} vs ${t.left},${t.bottom})`);
   // Pointing at another name while one is open opens that one.
   mouse(topNamed("View"), "mouseenter", 0, 0);
-  eq(items(openPop()[0]), ["Source values", "Cursor sync", "Selection sync", "Scope sync", "Waveform", "Messages"]);
+  eq(items(openPop()[0]), ["Source values", "Cursor sync", "Selection sync", "Scope sync", "Source onlyCtrl+J", "Messages", "Waveform"]);
   key("Escape");
   eq(openPop().length, 0, "Esc closes it");
   mouse(topNamed("Tools"), "mouseenter", 0, 0);

@@ -45,6 +45,15 @@ main { display: grid; grid-template-columns: var(--left-w) minmax(0, 1fr); min-h
 #left { display: grid; grid-template-rows: auto var(--tree-h) auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; border-right: 1px solid var(--line); position: relative; }
 .pane-title { padding: 3px 8px; background: var(--panel); color: var(--dim); border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
 .pane-title button { margin-left: auto; padding: 0 6px; }
+.pane-title #nav-back, .pane-title #nav-fwd { margin-left: 0; }
+#source-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#source-pane .pane-title button { flex: none; }
+#source-pane .pane-title #btn-editor-pick { margin-left: -6px; }
+#name-dialog input { min-width: 30em; }
+/* Source left out by `ifdef and the like; an `include's file name. */
+#source .off, #source .off * { color: #555b65; }
+#source .inc { color: #c3e88d; cursor: pointer; text-decoration: underline dotted var(--dim); text-underline-offset: 3px; }
+#source .inc:hover { text-decoration-style: solid; }
 #tree, #signals, #source { overflow: auto; min-height: 0; }
 .node { padding: 1px 4px; white-space: nowrap; cursor: default; user-select: none; }
 .node:hover { background: #2a2e36; }
@@ -76,13 +85,25 @@ main { display: grid; grid-template-columns: var(--left-w) minmax(0, 1fr); min-h
 .sig.selected { background: var(--sel); outline: 1px solid var(--accent); }
 .ann { color: var(--ann); font-size: 11px; margin-left: 2px; background: #3a2f1f; border-radius: 3px; padding: 0 3px; }
 #wave-pane { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto; min-height: 0; border-top: 2px solid var(--line); position: relative; }
-/* The bottom pane's tabs: Waveform and Messages share its place. */
+/* Source only: the bottom pane hidden for now. */
+body.source-only { grid-template-rows: auto auto minmax(0, 1fr) 0 auto; }
+body.source-only #wave-pane { display: none; }
+#pane-show { margin-left: auto; margin-right: 12px; padding: 0 8px; flex: none; }
+#pane-hide { margin-left: auto; border: none; background: none; padding: 0 8px; }
+/* The bottom pane's tabs: Messages and Waveform share its place. */
 #wave-pane > #msg-view { display: none; }
 #wave-pane.messages { grid-template-rows: auto minmax(0, 1fr); }
 #wave-pane.messages > #msg-view { display: grid; }
 #wave-pane.messages > #wave-toolbar, #wave-pane.messages > #wave-head, #wave-pane.messages > #wave-body, #wave-pane.messages > #wave-hscroll { display: none; }
 /* The horizontal scroll bar, under the waves: the thumb is the view within the file. */
 #wave-hscroll { display: grid; grid-template-columns: var(--names-w) var(--values-w) minmax(0, 1fr); border-top: 1px solid var(--line); background: var(--bg); }
+/* The names column's own scroll bar, under it: how far the names are moved is --names-x. */
+#names-cell { min-width: 0; height: 12px; }
+#names-scroll { overflow-x: auto; overflow-y: hidden; height: 12px; }
+#names-scroll > div { height: 1px; }
+#wave-names .row .nm { margin-left: calc(-1 * var(--names-x, 0px)); }
+#wave-head-names { white-space: nowrap; }
+#wave-head-names label { margin-left: 8px; }
 #hscroll-track { position: relative; height: 12px; cursor: default; }
 #hscroll-thumb { position: absolute; top: 2px; bottom: 2px; min-width: 16px; background: #3a404a; border-radius: 4px; cursor: grab; }
 #hscroll-thumb:hover, #hscroll-thumb.dragging { background: #4d5562; }

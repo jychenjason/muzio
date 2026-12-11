@@ -48,3 +48,15 @@ fn locals_have_values() {
     assert_eq!(s.values_at(&[a, b, seen], 5, Radix::Hex), vec![Some("'h3".into()), Some("'h5".into()), Some("'h0".into())]);
     assert_eq!(s.values_at(&[a, b, seen], 25, Radix::Hex), vec![Some("'h4".into()), Some("'ha".into()), Some("'h3".into())]);
 }
+
+#[test]
+fn a_block_or_function_shows_its_own_line() {
+    let s = Session::open(common::golden_db("locals"), None, vec![]).unwrap();
+    let line = |p: &str| s.scope_source(s.db.scope_by_path(p).unwrap().id).unwrap().line;
+    assert_eq!(line("tb_top.unnamedblk1"), Some(27));
+    assert_eq!(line("tb_top.unnamedblk1.unnamedblk2"), Some(31));
+    assert_eq!(line("tb_top.named_blk"), Some(37));
+    assert_eq!(line("tb_top.unnamedblk3"), Some(42));
+    assert_eq!(line("tb_top.add_one"), Some(11));
+    assert_eq!(line("tb_top.u_pad"), Some(59));
+}

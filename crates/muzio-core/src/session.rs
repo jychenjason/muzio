@@ -330,14 +330,15 @@ impl Session {
         let s = self.db.scope(scope).ok_or_else(|| Error::Other(format!("no scope {scope}")))?;
         let inst_id = self.enclosing_instance(scope);
         let inst = self.db.scope(inst_id).unwrap();
-        // A generate block jumps to its own location inside the Module; an Instance to its Module.
-        let at = if s.kind == "generate" { s.loc.as_ref() } else { inst.def_loc.as_ref() };
+        // An Instance shows its Module; a scope inside one (a generate or begin-end block, a
+        // function, an interface port) the place in it where it is.
+        let at = if scope == inst_id { inst.def_loc.as_ref() } else { s.loc.as_ref().or(inst.def_loc.as_ref()) };
         Ok(ScopeSource {
             scope,
             scope_path: s.path.clone(),
             instance: inst_id,
             module: inst.def_name.clone(),
-            file: inst.def_loc.as_ref().map(|l| l.file.clone()),
+            file: at.map(|l| l.file.clone()),
             line: at.map(|l| l.line),
             at_instantiation: false,
         })
