@@ -5,7 +5,8 @@
 test("an array of 1-bit elements adds a row, open to one per element, with data", async () => {
   await until(() => qa("#signals .sigrow").length, "signals");
   dblclick(byText("#signals .sigrow .nm", "flag").closest(".sigrow"));
-  await until(() => st.tracks.length === 1 && visibleRows().length === 4 && idle(), "the array and three elements");
+  // The rows are drawn after their values are read: wait for them on screen.
+  await until(() => qa("#wave-names .row").length === 4 && idle(), "the array and three elements");
   eq(waveNames(), ["tb_top.flag", "tb_top.flag[0]", "tb_top.flag[1]", "tb_top.flag[2]"], "rows");
   // The value column is read after the tracks: wait for it.
   await until(() => waveValues().join() === ",0,1,0", `values at 0 (are ${JSON.stringify(waveValues())})`);
