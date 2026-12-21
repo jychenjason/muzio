@@ -43,7 +43,8 @@ button:disabled:hover { border-color: var(--line); }
 #stale { background: #5a4310; padding: 4px 8px; }
 /* Clipped, so that bringing a line into view cannot scroll the panes themselves out of the window. */
 main { display: grid; grid-template-columns: var(--left-w) minmax(0, 1fr); min-height: 0; overflow-x: clip; }
-#left { display: grid; grid-template-rows: auto var(--tree-h) auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; border-right: 1px solid var(--line); position: relative; }
+/* The hierarchy gives way when the room is short, so the signal filter never runs into the pane below. */
+#left { display: grid; grid-template-rows: auto minmax(0, var(--tree-h)) auto auto minmax(0, 1fr); overflow-y: clip; grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; border-right: 1px solid var(--line); position: relative; }
 .pane-title { padding: 3px 8px; background: var(--panel); color: var(--dim); border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
 .pane-title button { margin-left: auto; padding: 0 6px; }
 .pane-title #nav-back, .pane-title #nav-fwd { margin-left: 0; }

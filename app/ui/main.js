@@ -116,7 +116,38 @@ function logMsg(text, { level = "info", items = null, show = false } = {}) {
   if (level !== "info" && !messagesShown()) showUnread(unread + 1);
   return el;
 }
-$("msg-clear").onclick = () => { $("msg-list").innerHTML = ""; showUnread(0); };
+function clearMessages() { $("msg-list").innerHTML = ""; showUnread(0); }
+/// The messages as text: a line each, its found items indented below it.
+function messagesText() {
+  const lines = [];
+  for (const m of $("msg-list").querySelectorAll(".msg")) {
+    const t = (sel) => m.querySelector(sel)?.textContent ?? "";
+    const level = m.dataset.level === "info" ? "" : `[${m.dataset.level}] `;
+    lines.push(`${t(":scope > .time")} ${level}${t(":scope > .text")}${t(":scope > .times") ? " " + t(":scope > .times") : ""}`);
+    for (const h of m.querySelectorAll(".msg-items .hit"))
+      lines.push("    " + [".k", ".tx", ".pth"].map((c) => h.querySelector(c)?.textContent ?? "").filter(Boolean).join("  "));
+  }
+  return lines.length ? lines.join("\n") + "\n" : "";
+}
+/// Writes the messages to `path`, asked for when not given.
+async function saveMessages(path = null) {
+  const text = messagesText();
+  if (!text) { status("No messages to save"); return; }
+  const cwd = st.lastReq?.cwd ?? "";
+  path ??= await pickPath("save", "Save messages as", cwd ? `${cwd.replace(/\/$/, "")}/` : null,
+    [{ name: "Logs (*.log, *.txt)", extensions: ["log", "txt"] }, { name: "All files", extensions: ["*"] }], "muzio_messages.log");
+  if (!path) return;
+  if (!/\.[^/]*$/.test(basename(path))) path += ".log";
+  try { await call("text_write", { path, text }); } catch { return; } // the error is in Messages
+  status(`${$("msg-list").children.length} message(s) saved to ${path}`);
+}
+$("msg-view").addEventListener("contextmenu", (e) => {
+  const sel = String(getSelection() ?? "");
+  const items = [];
+  if (sel && $("msg-list").contains(getSelection().anchorNode)) items.push(["Copy", "", () => copyText(sel, "selection")]);
+  items.push(["Save messages…", "", () => saveMessages()], ["Clear messages", "", clearMessages]);
+  showMenu(e, items);
+});
 
 // ---------- open ----------
 async function openDesign(req) {
@@ -2729,7 +2760,10 @@ const LAYOUT = {
   "--tree-h": { key: "layout.hierarchy_height", el: "tree", min: 60,
     max: () => $("left").clientHeight - 60 - 2 * $("signals-title").offsetHeight - $("signals-filter").offsetHeight },
   "--wave-h": { key: "layout.wave_height", el: "wave-pane", min: 140,
-    max: () => innerHeight - $("toolbar").offsetHeight - $("stale").offsetHeight - $("status").offsetHeight - 140 },
+    // What is left above keeps the left pane's titles and the signal filter, and some of the
+    // hierarchy and the signal list.
+    max: () => innerHeight - $("toolbar").offsetHeight - $("stale").offsetHeight - $("status").offsetHeight
+      - Math.max(140, $("hier-title").offsetHeight + $("signals-title").offsetHeight + $("signals-filter").offsetHeight + 120) },
   "--trace-h": { key: "layout.trace_height", el: "trace-panel", min: 70, max: () => $("source-pane").clientHeight - 100 },
   "--names-w": { key: "layout.wave_names_width", el: "wave-head-names", w: true, min: 100,
     max: () => $("wave-pane").clientWidth - $("wave-head-values").offsetWidth - 200 },
@@ -2754,7 +2788,13 @@ function resetSize(v) {
   document.documentElement.style.removeProperty(v);
   if (v === "--trace-h") $("trace-panel").classList.remove("sized");
 }
-function applyLayout() { for (const [v, px] of Object.entries(cfg.layout)) applySize(v, px); }
+// The hierarchy last: its room depends on the bottom pane's height.
+function applyLayout() {
+  const vs = Object.keys(cfg.layout).sort((a, b) => (a === "--tree-h") - (b === "--tree-h"));
+  for (const v of vs) applySize(v, cfg.layout[v]);
+}
+/// The hierarchy's height again within its limits, after the bottom pane changed the room.
+function refitTree() { if (cfg.layout["--tree-h"]) applySize("--tree-h", cfg.layout["--tree-h"]); }
 
 function applyFonts() {
   const root = document.documentElement.style;
@@ -2817,6 +2857,7 @@ document.querySelectorAll(".splitter").forEach((h) => {
     document.body.classList.add("resizing", horiz ? "resizing-col" : "resizing-row");
     const move = (ev) => {
       size = applySize(v, size0 + dir * ((horiz ? ev.clientX : ev.clientY) - start));
+      if (v === "--wave-h") refitTree();
       cancelAnimationFrame(frame); frame = requestAnimationFrame(() => { drawWaves(); updateNamesScroll(); });
     };
     const up = () => {
@@ -2834,6 +2875,7 @@ document.querySelectorAll(".splitter").forEach((h) => {
   h.addEventListener("dblclick", (e) => {
     e.stopPropagation();
     resetSize(v);
+    if (v === "--wave-h") refitTree();
     saveSettings({ [L.key]: null });
     viewChanged();
   });

@@ -344,6 +344,12 @@ fn signals_write(app: State<App>, path: String, text: String) -> CmdResult<()> {
     std::fs::write(&full, text).map_err(|e| format!("{}: {e}", full.display()))
 }
 
+/// Writes a text file at an absolute path (the Messages saved), open design or not.
+#[tauri::command]
+fn text_write(path: String, text: String) -> CmdResult<()> {
+    std::fs::write(&path, text).map_err(|e| format!("{path}: {e}"))
+}
+
 /// Loads a Waveform File into the open design, keeping its Design Database (nothing is indexed
 /// again): `path` is absolute or relative to the working directory. On an error the open
 /// waveform, if any, stays.
@@ -1318,6 +1324,7 @@ fn main() {
             reload,
             signals_read,
             signals_write,
+            text_write,
             load_wave,
             children,
             scope_source,

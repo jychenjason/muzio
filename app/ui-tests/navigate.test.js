@@ -39,7 +39,7 @@ test("Messages: the bottom pane's second tab logs the status line; a result coun
   eq(q(".times", lastMsg()).textContent, "×2", "counted");
   click(q('#bottom-tabs .tab[data-tab="wave"]'));
   assert(!q("#wave-pane").classList.contains("messages") && q("#wave-body").offsetHeight > 0, "waves back");
-  click(q("#msg-clear"));
+  clearMessages();
   eq(msgs().length, 0, "cleared");
 });
 
